@@ -94,6 +94,11 @@ class MainActivity : Activity() {
         slider(root, Prefs.KEY_INTERVAL, 200, 2000) { "監視間隔: ${it}ms" }
 
         root.addView(label("ボタンの位置（通常は変更不要。ずれている場合のみ調整）"))
+        root.addView(label("自動タップ"))
+        check(root, Prefs.KEY_AUTO_TAP, "赤枠が出たら自動でタップする", false)
+        slider(root, Prefs.KEY_TAP_WAIT, 1000, 5000) { "タップまでの待ち時間: ${it}ms（最低 1 秒）" }
+        slider(root, Prefs.KEY_TAP_JITTER, 0, 3000) { "ランダムなずれ: 0〜${it}ms（毎回この範囲でずらす）" }
+
         check(root, Prefs.KEY_SHOW_AREAS, "判定位置を表示する（方位磁石を検出すると緑になる）", false)
         slider(root, Prefs.KEY_ACT_X, 500, 1000) { "右下ボタン 横: %.1f%%".format(it / 10f) }
         slider(root, Prefs.KEY_ACT_Y, 500, 1000) { "右下ボタン 縦: %.1f%%".format(it / 10f) }
