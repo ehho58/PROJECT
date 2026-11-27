@@ -1,0 +1,27 @@
+name: Build GatherGuide APK
+
+on:
+  push:
+    paths:
+      - "gather-guide/**"
+      - ".github/workflows/build-gather-guide.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gather-guide
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # ubuntu-latest には Android SDK が入っている（ANDROID_HOME 設定済み）
+      - run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GatherGuide-apk
+          path: gather-guide/app/build/outputs/apk/release/*.apk
