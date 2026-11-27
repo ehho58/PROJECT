@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">採取ガイド</string>
+    <string name="service_label">採取ガイド（次に押すボタンを赤枠で表示）</string>
+    <string name="service_description">画面の状態を読み取り、採取の手順で次に押すボタンを赤い枠で光らせます。画面の読み取りと枠の表示だけを行い、タップなどの操作はしません。</string>
+    <string name="tile_label">採取ガイド</string>
+</resources>
