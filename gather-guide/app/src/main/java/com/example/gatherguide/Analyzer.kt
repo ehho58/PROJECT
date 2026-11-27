@@ -17,13 +17,14 @@ object Analyzer {
      * 右下ボタンの状態。スクリーンショットの計測値:
      *  方位磁石: 白 14% / 赤 1.5〜2% / 薄緑 0% / 暗色 3%（針の向きが変わっても割合は同じ）
      *  移動・採集中（四角）: 薄緑 62% / 白 34%
-     *  バッグ画面など: 暗色 96% 以上
+     *  バッグ画面など: 暗色 96% 以上（白・赤がほぼ 0%）
+     *  ボタンは半透明で背景が透けるため、暗さ（草むら等で 78%）や背景色は判定に使わない
      */
     fun classifyButton(px: IntArray, w: Int, h: Int): Button {
         val cx = w / 2f
         val cy = h / 2f
         val r2 = (min(w, h) / 2f).let { it * it }
-        var n = 0; var white = 0; var lgreen = 0; var red = 0; var dark = 0
+        var n = 0; var white = 0; var lgreen = 0; var red = 0
         for (y in 0 until h) for (x in 0 until w) {
             val dx = x - cx; val dy = y - cy
             if (dx * dx + dy * dy > r2) continue
@@ -33,16 +34,14 @@ object Analyzer {
             if (min(r, min(g, b)) > 225) white++
             if (g > 190 && r < 170 && b < 190 && g - r > 50) lgreen++
             if (r > 170 && g < 90 && b < 90) red++
-            if (r + g + b < 200) dark++
         }
         if (n == 0) return Button.OTHER
         val fw = white.toFloat() / n
         val fg = lgreen.toFloat() / n
         val fr = red.toFloat() / n
-        val fd = dark.toFloat() / n
         return when {
             fg > 0.30f -> Button.MOVING
-            fg < 0.10f && fw in 0.05f..0.35f && fr in 0.004f..0.06f && fd < 0.10f -> Button.COMPASS
+            fg < 0.10f && fw in 0.05f..0.45f && fr in 0.004f..0.12f -> Button.COMPASS
             else -> Button.OTHER
         }
     }

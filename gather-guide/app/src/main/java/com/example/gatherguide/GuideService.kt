@@ -36,6 +36,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private var running = false
     private var busy = false
     private var compassSince = 0L
+    /** 方位磁石の判定が連続で外れた回数（一瞬の誤判定でカウントをやり直さないため） */
+    private var compassMiss = 0
     private val recognizer by lazy {
         TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
     }
@@ -174,6 +176,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 scheduleNext()
             }
             Analyzer.Button.COMPASS -> {
+                compassMiss = 0
                 val now = SystemClock.uptimeMillis()
                 if (compassSince == 0L) compassSince = now
                 val waitMs = Prefs.int(this, Prefs.KEY_WAIT) * 1000L
@@ -187,7 +190,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 scheduleNext()
             }
             Analyzer.Button.OTHER -> {
-                compassSince = 0
+                if (++compassMiss >= 3) compassSince = 0
                 // ---- 文字認識（②〜⑤）
                 val full = hw.copy(Bitmap.Config.ARGB_8888, false)
                 recognizer.process(InputImage.fromBitmap(full, 0))
