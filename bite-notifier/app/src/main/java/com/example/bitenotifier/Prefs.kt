@@ -19,6 +19,9 @@ object Prefs {
     const val KEY_VIBRATE = "vibrate"
     const val KEY_SOUND = "sound"
     const val KEY_FRAME = "frame"          // 監視領域に枠を表示
+    const val KEY_AUTO_TAP = "auto_tap"    // 検出時（枠が赤くなったとき）に自動タップ
+    const val KEY_TAP_DELAY = "tap_delay"  // 検出からタップまでの待ち時間 ms
+    const val KEY_TAP_JITTER = "tap_jitter" // 待ち時間に足すランダムなずれの上限 ms
 
     // 初期値: 横画面の右下のボタン付近、アタリ時の水色
     val DEFAULTS = mapOf(
@@ -26,6 +29,8 @@ object Prefs {
         KEY_THRESHOLD to 30,   // 3.0%
         KEY_LEFT to 89, KEY_TOP to 83, KEY_RIGHT to 99, KEY_BOTTOM to 98,
         KEY_INTERVAL to 150,
+        KEY_TAP_DELAY to 0,
+        KEY_TAP_JITTER to 1000,
     )
     const val DEFAULT_COLOR = "#28C8EB"
 

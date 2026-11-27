@@ -134,6 +134,12 @@ class MainActivity : Activity() {
         check(root, Prefs.KEY_VIBRATE, "振動で知らせる")
         check(root, Prefs.KEY_SOUND, "音で知らせる（メディア音量）")
 
+        // --- 自動タップ
+        root.addView(label("自動タップ"))
+        check(root, Prefs.KEY_AUTO_TAP, "検出時（枠が赤くなったとき）に監視領域の中心を自動でタップする", def = false)
+        slider(root, Prefs.KEY_TAP_DELAY, 0, 2000) { "タップまでの待ち時間: ${it}ms" }
+        slider(root, Prefs.KEY_TAP_JITTER, 0, 1000) { "ランダムなずれ: 0〜${it}ms（毎回この範囲でタイミングをずらす）" }
+
         root.addView(TextView(this).apply {
             setPadding(0, dp(16), 0, 0)
             text = "合わせ方:\n" +
@@ -177,10 +183,10 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun check(root: LinearLayout, key: String, text: String) {
+    private fun check(root: LinearLayout, key: String, text: String, def: Boolean = true) {
         root.addView(CheckBox(this).apply {
             this.text = text
-            isChecked = Prefs.bool(this@MainActivity, key, true)
+            isChecked = Prefs.bool(this@MainActivity, key, def)
             setOnCheckedChangeListener { _, v -> Prefs.of(this@MainActivity).edit().putBoolean(key, v).apply() }
         })
     }

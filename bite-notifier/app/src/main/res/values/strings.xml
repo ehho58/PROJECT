@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">アタリ通知</string>
     <string name="service_label">アタリ通知（画面の指定領域の色を監視）</string>
-    <string name="service_description">画面の指定した領域に指定した色が一定以上現れたら、振動・音・画面の枠の点滅で知らせます。画面の読み取りだけを行い、タップなどの操作はしません。</string>
+    <string name="service_description">画面の指定した領域に指定した色が一定以上現れたら、振動・音・画面の枠の点滅で知らせます。「自動タップ」をオンにすると、検出した瞬間に監視領域の中心を 1 回タップします。</string>
     <string name="tile_label">アタリ通知</string>
 </resources>

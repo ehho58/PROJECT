@@ -1,9 +1,11 @@
 package com.example.bitenotifier
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -20,10 +22,12 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.random.Random
 
 /**
  * 画面の指定領域を定期的にキャプチャし、指定色の画素の割合がしきい値を超えた瞬間に
- * 振動・音・枠の点滅で知らせる。画面の読み取りだけを行い、タップ等の操作は一切しない。
+ * 振動・音・枠の点滅で知らせる。「自動タップ」をオンにした場合だけ、検出した瞬間に
+ * 監視領域の中心を 1 回タップする。
  */
 class BiteNotifierService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -74,6 +78,7 @@ class BiteNotifierService : AccessibilityService(), SharedPreferences.OnSharedPr
     private fun stop() {
         running = false
         handler.removeCallbacks(loop)
+        handler.removeCallbacks(tapRunnable)
         removeFrame()
         tone?.release()
         tone = null
@@ -222,6 +227,7 @@ class BiteNotifierService : AccessibilityService(), SharedPreferences.OnSharedPr
         if (detected && !lastDetected && now - lastAlertAt > 1000) {
             lastAlertAt = now
             alert()
+            if (Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) scheduleTap()
         }
         lastDetected = detected
     }
@@ -235,6 +241,35 @@ class BiteNotifierService : AccessibilityService(), SharedPreferences.OnSharedPr
             val t = tone ?: ToneGenerator(AudioManager.STREAM_MUSIC, 90).also { tone = it }
             t.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
         }
+    }
+
+    // ---------------------------------------------------------------- auto tap
+
+    private var tapX = 0f
+    private var tapY = 0f
+    private val tapRunnable = Runnable { if (running) tap(tapX, tapY) }
+
+    /** 検出した瞬間の監視領域の中心を、設定した待ち時間＋ランダムなずれ（0〜上限）のあとにタップする。 */
+    private fun scheduleTap() {
+        val r = regionOnScreen()
+        tapX = r.exactCenterX()
+        tapY = r.exactCenterY()
+        handler.removeCallbacks(tapRunnable)
+        val jitter = Prefs.int(this, Prefs.KEY_TAP_JITTER)
+        val delay = Prefs.int(this, Prefs.KEY_TAP_DELAY) + if (jitter > 0) Random.nextInt(jitter + 1) else 0
+        handler.postDelayed(tapRunnable, delay.toLong())
+    }
+
+    private fun tap(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { Live.message = "自動タップしました" }
+            override fun onCancelled(g: GestureDescription?) { Live.message = "自動タップがキャンセルされました" }
+        }, null)
+        if (!ok) Live.message = "自動タップできません（ユーザー補助を一度オフ→オンにしてください）"
     }
 
     /** 設定画面の「テスト」ボタン用 */
