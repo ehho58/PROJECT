@@ -49,14 +49,41 @@ object Analyzer {
 
     class Result(val step: String, val detail: String, val rects: List<RectF>)
 
-    private class Line(val text: String, val box: Rect)
+    private class Line(val text: String, val box: Rect, val raw: Text.Line)
+
+    /**
+     * 行の中の keyword 部分だけの矩形を返す。
+     * 文字認識は「アイテム ファッション 乗り物・ペット」のように隣のタブまで 1 行にまとめることがあるため、
+     * 1 文字ごとの位置（symbol）から該当部分だけを切り出す。取れない場合は文字数の比率で按分する。
+     */
+    private fun subBox(line: Line, keyword: String): Rect {
+        val symbols = line.raw.elements.flatMap { it.symbols }
+            .filter { it.boundingBox != null && it.text.isNotBlank() }
+        val joined = symbols.joinToString("") { it.text }
+        val i = joined.indexOf(keyword)
+        if (i >= 0 && symbols.size == joined.length) {
+            val r = Rect(symbols[i].boundingBox!!)
+            for (k in i + 1 until i + keyword.length) r.union(symbols[k].boundingBox!!)
+            return r
+        }
+        // 単語（element）単位で分かれていれば、その単語の矩形を使う
+        line.raw.elements.firstOrNull { it.text.replace(Regex("\\s"), "") == keyword }
+            ?.boundingBox?.let { return it }
+        val j = line.text.indexOf(keyword)
+        if (j < 0 || line.text.isEmpty()) return line.box
+        val unit = line.box.width().toFloat() / line.text.length
+        return Rect(
+            (line.box.left + unit * j).toInt(), line.box.top,
+            (line.box.left + unit * (j + keyword.length)).toInt(), line.box.bottom,
+        )
+    }
 
     /** 文字認識の結果から、いまどの手順の画面かを判定し、光らせる場所を返す（座標はビットマップ座標）。 */
     fun analyzeText(text: Text, bmp: Bitmap, target: String): Result {
         val w = bmp.width.toFloat()
         val h = bmp.height.toFloat()
         val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
-            l.boundingBox?.let { Line(l.text.replace(Regex("\\s"), ""), it) }
+            l.boundingBox?.let { Line(l.text.replace(Regex("\\s"), ""), it, l) }
         }
 
         // ⑤ 入手方法の選択パネル → いちばん上の行
@@ -84,16 +111,17 @@ object Analyzer {
         }
 
         // ②③ バッグ画面（右下に「アイテム」タブがある）
-        val tab = lines
-            .filter { it.text.contains("アイテム") && it.box.centerY() > h * 0.85f && it.box.centerX() > w * 0.5f }
+        val tabLine = lines
+            .filter { it.text.contains("アイテム") && it.box.centerY() > h * 0.85f && it.box.right > w * 0.5f }
             .maxByOrNull { it.box.centerY() }
-        if (tab != null) {
-            if (orangeRatio(bmp, tab.box) < 0.02f) {
-                // ② アイテムタブ未選択 → タブ（上のアイコンも含めて）を光らせる
-                val th = tab.box.height().toFloat()
+        if (tabLine != null) {
+            val tab = subBox(tabLine, "アイテム")
+            if (orangeRatio(bmp, tab) < 0.02f) {
+                // ② アイテムタブ未選択 →「アイテム」の文字と上の袋のアイコンだけを光らせる
+                val th = tab.height().toFloat()
                 val rect = RectF(
-                    tab.box.left - th * 0.5f, tab.box.top - th * 2.2f,
-                    tab.box.right + th * 0.5f, tab.box.bottom + th * 0.4f,
+                    tab.left - th * 0.3f, tab.top - th * 2.2f,
+                    tab.right + th * 0.3f, tab.bottom + th * 0.4f,
                 )
                 return Result("② アイテムタブを押す", "", listOf(rect))
             }
