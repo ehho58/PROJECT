@@ -24,6 +24,14 @@ android {
         }
     }
 
+    // 出力する APK のファイル名を GatherRepairGuide.apk にする
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "GatherRepairGuide.apk"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

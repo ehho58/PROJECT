@@ -1,8 +1,10 @@
 package com.example.gatherguide
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -16,10 +18,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import kotlin.random.Random
 
 /**
- * 採取の手順をガイドする。画面を定期的に読み取り、次に押す場所に赤枠を表示するだけで、
- * タップなどの操作は一切行わない。
+ * 採取の手順をガイドする。画面を定期的に読み取り、次に押す場所に赤枠を表示する。
+ * 「自動タップ」がオンなら、赤枠が出てから「待ち時間（既定 1 秒）＋ランダムなずれ（0〜既定 3 秒）」
+ * のあとに赤枠の中心をタップする（採取モード・修理モードとも）。
  *
  *  ⑥/① フィールド: 右下ボタンを色で判定。方位磁石が N 秒続いたらバッグボタンを光らせる
  *  ②〜⑤ バッグ以降: 文字認識で画面を判定し、該当箇所を光らせる
@@ -115,6 +119,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private fun stop() {
         running = false
         handler.removeCallbacks(loop)
+        cancelTap()
         view?.let { windowManager?.removeViewImmediate(it) }
         view = null
         toggle?.let { windowManager?.removeViewImmediate(it) }
@@ -344,5 +349,52 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         Live.step = step
         Live.detail = detail
         view?.show(rects, circles)
+        updateAutoTap(step, rects)
+    }
+
+    // ---------------------------------------------------------------- auto tap
+
+    private var tapStep: String? = null   // タップを予約している手順
+    private var tapRect: RectF? = null    // 最新の赤枠（タップ時はこの中心を押す）
+    private val tapRunnable = Runnable { fireTap() }
+
+    /** 赤枠が出たらタップを予約し、赤枠が消えたら取り消す。 */
+    private fun updateAutoTap(step: String, rects: List<RectF>) {
+        if (!running || rects.isEmpty() || !Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) {
+            cancelTap()
+            return
+        }
+        tapRect = rects[0]
+        if (tapStep != step) {
+            tapStep = step
+            scheduleTap()
+        }
+    }
+
+    private fun scheduleTap() {
+        handler.removeCallbacks(tapRunnable)
+        val jitter = Prefs.int(this, Prefs.KEY_TAP_JITTER)
+        val delay = Prefs.int(this, Prefs.KEY_TAP_WAIT) + if (jitter > 0) Random.nextInt(jitter + 1) else 0
+        handler.postDelayed(tapRunnable, delay.toLong())
+    }
+
+    private fun cancelTap() {
+        handler.removeCallbacks(tapRunnable)
+        tapStep = null
+        tapRect = null
+    }
+
+    private fun fireTap() {
+        val r = tapRect ?: return
+        if (!running) return
+        val path = Path().apply { moveTo(r.centerX(), r.centerY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        if (!dispatchGesture(gesture, null, null)) {
+            Live.detail = "自動タップできません（ユーザー補助を一度オフ→オンにしてください）"
+        }
+        // 同じ赤枠が出たままなら（タップが効かなかったら）、また待ち時間をおいて押し直す
+        scheduleTap()
     }
 }

@@ -13,6 +13,9 @@ object Prefs {
     const val KEY_SHOW_AREAS = "showAreas" // 判定領域を表示（調整用）
     const val KEY_REPAIR = "repair"        // true = 修理モード / false = 採取モード
     const val KEY_REPAIR_STEP = "repairStep" // 修理モードの現在の手順（RepairStep の順番）
+    const val KEY_AUTO_TAP = "autoTap"     // 赤枠が出たら自動でタップする
+    const val KEY_TAP_WAIT = "tapWait"     // 赤枠が出てからタップするまでの最低待ち時間 ms
+    const val KEY_TAP_JITTER = "tapJitter" // 待ち時間に足すランダムなずれの上限 ms
 
     // 右下のボタン（方位磁石）とバッグのボタンの位置。中心は画面の幅・高さに対する ‰、半径は幅に対する ‰
     const val KEY_ACT_X = "actX"
@@ -28,6 +31,8 @@ object Prefs {
     val DEFAULTS = mapOf(
         KEY_WAIT to 10,
         KEY_INTERVAL to 500,
+        KEY_TAP_WAIT to 1000,
+        KEY_TAP_JITTER to 3000,
         KEY_ACT_X to 940, KEY_ACT_Y to 905, KEY_ACT_R to 30,
         KEY_BAG_X to 845, KEY_BAG_Y to 916, KEY_BAG_R to 36,
     )

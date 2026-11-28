@@ -2,7 +2,10 @@
 
 「採取ガイド」に**修理モード**を追加した検証用の別アプリです（採取ガイドと同時にインストールできます）。
 採取・修理の手順で**次に押す場所を赤い枠で点滅表示**します。
-画面の読み取りと枠の表示だけを行い、ゲームへのタップなどの操作は一切しません。
+設定で「自動タップ」をオンにすると、赤枠が出てから **1 秒＋ランダムに 0〜3 秒** 待って赤枠の中心をタップします
+（採取モード・修理モードとも。既定はオフ）。同じ赤枠が出たままなら、また同じだけ待って押し直します。
+
+> 前のバージョンから更新した場合は、ユーザー補助の「採取・修理ガイド」を一度オフ→オンにしてください（タップ用の権限が増えたため）。
 
 - アプリ名: 採取・修理ガイド（applicationId `com.example.gatherrepairguide`）
 - 対応: Android 14 以上
@@ -54,4 +57,4 @@
 ## ビルド
 
 `gather-repair-guide/` を push すると GitHub Actions（`.github/workflows/build-gather-repair-guide.yml`）がビルドします。
-Artifacts「GatherRepairGuide-apk」から APK をダウンロードしてください。
+Artifacts「GatherRepairGuide-apk」から APK（`GatherRepairGuide.apk`）をダウンロードしてください。
