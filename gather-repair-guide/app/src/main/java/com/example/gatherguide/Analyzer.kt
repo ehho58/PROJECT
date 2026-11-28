@@ -99,6 +99,7 @@ object Analyzer {
         S5("⑤", "バッグを開く"),
         S6("⑥", "装備枠を押す"),
         S7("⑦", "刻印強化しに行くを押す"),
+        S7_1("⑦-1", "退出を押す"),
         S8("⑧", "修理を押す"),
         S9("⑨", "会話を進める"),
         S10("⑩", "全部修理を押す"),
@@ -124,7 +125,9 @@ object Analyzer {
 
         val dialog = find("クエストに必要なアイテム") != null
         val detailLink = lines.any { it.text.startsWith("入手方法") }
-        val goEngrave = find("刻印強化しに行")
+        val exitDialog = find("マイホームから退出") != null || find("外に出ますか") != null
+        // 退出ダイアログの後ろに「刻印強化しに行く」が透けて見えるので、ダイアログ中は⑦と判定しない
+        val goEngrave = if (exitDialog) null else find("刻印強化しに行")
         val bagScreen = lines.any {
             (it.text.contains("アイテム") || it.text.contains("装備")) && it.box.centerY() > h * 0.85f && it.box.right > w * 0.5f
         }
@@ -158,6 +161,16 @@ object Analyzer {
         goEngrave?.let { l ->
             val b = subBox(l, l.text.substring(l.text.indexOf("刻印強化")))
             out[RepairStep.S7] = listOf(RectF(b.left - w * 0.04f, b.top - b.height() * 0.7f, b.right + w * 0.015f, b.bottom + b.height() * 0.7f))
+        }
+        // ⑦-1 マイホームから退出 →「退出」ボタン（文字の左右に広げてボタン全体を囲む）
+        if (exitDialog) {
+            val btn = lines.filter { it.text == "退出" && it.box.centerY() > h * 0.7f }.maxByOrNull { it.box.centerY() }
+            out[RepairStep.S7_1] = listOf(
+                if (btn != null) {
+                    val cx = btn.box.exactCenterX()
+                    RectF(cx - w * 0.088f, btn.box.top - btn.box.height() * 0.9f, cx + w * 0.088f, btn.box.bottom + btn.box.height() * 0.9f)
+                } else RectF(w * 0.503f, h * 0.84f, w * 0.673f, h * 0.92f)
+            )
         }
         // ⑧ 鍛冶屋との会話（選択肢あり）→「修理」ボタン
         if (find("会話終了") != null) {
