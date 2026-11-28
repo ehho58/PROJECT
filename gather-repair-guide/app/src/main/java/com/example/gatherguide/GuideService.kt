@@ -278,8 +278,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val next = cur.next
         val step = when {
             cur in cands -> cur
-            next != null && next in cands -> next.also { Prefs.setRepairStep(this, it) }
-            else -> null
+            // 次の手順（次が条件付きの手順なら、それを飛ばした先も）の画面なら進める
+            else -> cur.nextCandidates.firstOrNull { it in cands }?.also { Prefs.setRepairStep(this, it) }
         }
         if (step == null) {
             show("修理${cur.label} 待機中", "次は ${next?.label ?: "—"}（${next?.action ?: ""}）の画面を待っています",

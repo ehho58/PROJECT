@@ -89,7 +89,8 @@ object Analyzer {
         gatherText(linesOf(text), bmp, bmp.width.toFloat(), bmp.height.toFloat(), target)
 
     /** 修理モードの手順。この順番でしか進まない */
-    enum class RepairStep(val label: String, val action: String) {
+    /** optional = 条件付きの手順（その画面が出なければ飛ばして次へ進んでよい） */
+    enum class RepairStep(val label: String, val action: String, val optional: Boolean = false) {
         S1("①", "キャンセルを押す"),
         S1_1("①-1", "×で詳細を閉じる"),
         S1_2("①-2", "×でバッグを閉じる"),
@@ -100,6 +101,7 @@ object Analyzer {
         S6("⑥", "装備枠を押す"),
         S7("⑦", "刻印強化しに行くを押す"),
         S7_1("⑦-1", "退出を押す"),
+        S7_2("⑦-2", "スキップを押す", optional = true),
         S8("⑧", "修理を押す"),
         S9("⑨", "会話を進める"),
         S10("⑩", "全部修理を押す"),
@@ -107,6 +109,19 @@ object Analyzer {
         S12("⑫", "修理完了");
 
         val next: RepairStep? get() = entries.getOrNull(ordinal + 1)
+
+        /** 今の手順のあとに進める手順（次が条件付きなら、その次も含む） */
+        val nextCandidates: List<RepairStep>
+            get() {
+                val out = ArrayList<RepairStep>()
+                var n = next
+                while (n != null) {
+                    out += n
+                    if (!n.optional) break
+                    n = n.next
+                }
+                return out
+            }
         val prev: RepairStep? get() = entries.getOrNull(ordinal - 1)
     }
 
@@ -171,6 +186,12 @@ object Analyzer {
                     RectF(cx - w * 0.088f, btn.box.top - btn.box.height() * 0.9f, cx + w * 0.088f, btn.box.bottom + btn.box.height() * 0.9f)
                 } else RectF(w * 0.503f, h * 0.84f, w * 0.673f, h * 0.92f)
             )
+        }
+        // ⑦-2（条件付き）「いらっしゃい 常連さん」で右上に「スキップ」がある →「スキップ」
+        val skip = lines.firstOrNull { it.text.contains("スキップ") && it.box.centerX() > w * 0.75f && it.box.centerY() < h * 0.15f }
+        if (skip != null && (find("いらっしゃい") != null || find("常連さん") != null)) {
+            val b = subBox(skip, "スキップ")
+            out[RepairStep.S7_2] = listOf(RectF(b.left - w * 0.018f, b.top - b.height() * 0.5f, b.right + w * 0.018f, b.bottom + b.height() * 0.5f))
         }
         // ⑧ 鍛冶屋との会話（選択肢あり）→「修理」ボタン
         if (find("会話終了") != null) {
