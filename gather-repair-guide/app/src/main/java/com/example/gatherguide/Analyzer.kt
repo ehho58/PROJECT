@@ -240,11 +240,56 @@ object Analyzer {
         return out
     }
 
+    /**
+     * 狩り場の入場画面（採取モード）
+     *  A.「入場しますか」のダイアログ → ダイアログ下部の緑の「入場」
+     *  B. 右下の「入場」ボタンにコイン数がある →  左の一覧のいちばん上の「選択済み」
+     *  C. 右下の「入場」ボタンにコイン数がない → 右下の「入場」
+     */
+    private fun enterScreen(lines: List<Line>, w: Float, h: Float): Result? {
+        val digits = Regex("\\d")
+        // A. ダイアログ（後ろに右下の「入場」が透けて見えるので先に判定する）
+        if (lines.any { it.text.contains("入場しますか") }) {
+            val btn = lines.filter { it.text.endsWith("入場") && !it.text.contains("しますか") && it.box.centerY() > h * 0.8f && it.box.centerX() < w * 0.7f }
+                .maxByOrNull { it.box.centerY() }
+            val rect = if (btn != null) {
+                val b = subBox(btn, "入場")
+                val cx = b.exactCenterX()
+                RectF(cx - w * 0.088f, b.top - b.height() * 0.9f, cx + w * 0.088f, b.bottom + b.height() * 0.9f)
+            } else RectF(w * 0.503f, h * 0.838f, w * 0.673f, h * 0.918f)
+            return Result("入場 ダイアログの入場を押す", "", listOf(rect))
+        }
+        // 右下の「入場」ボタン
+        val enter = lines.filter { it.text.endsWith("入場") && it.box.centerX() > w * 0.7f && it.box.centerY() > h * 0.85f }
+            .maxByOrNull { it.box.centerY() } ?: return null
+        val eb = subBox(enter, "入場")
+        // コイン数: 同じ行の「入場」より前に数字がある、または同じ高さで「入場」の左（ボタン内）に数字の行がある
+        val before = enter.text.substringBefore("入場")
+        val hasCoin = digits.containsMatchIn(before) || lines.any {
+            it !== enter && digits.containsMatchIn(it.text) &&
+                kotlin.math.abs(it.box.centerY() - eb.centerY()) < eb.height() &&
+                it.box.right <= eb.left + 4 && it.box.left > w * 0.68f
+        }
+        if (hasCoin) {
+            // B. 左の一覧でいちばん上の「選択済み」
+            val sel = lines.filter { it.text.contains("選択済") && it.box.centerX() < w * 0.5f }.minByOrNull { it.box.top }
+                ?: return Result("入場 選択済みを押す", "「選択済み」を読み取れません", emptyList())
+            val b = subBox(sel, sel.text.substring(sel.text.indexOf("選択済")))
+            return Result("入場 選択済みを押す", "", listOf(RectF(b.left - w * 0.02f, b.top - b.height() * 0.6f, b.right + w * 0.02f, b.bottom + b.height() * 0.6f)))
+        }
+        // C. 右下の「入場」（ボタンは幅 23%）
+        val cx = eb.exactCenterX()
+        return Result("入場 入場を押す", "", listOf(RectF(cx - w * 0.115f, eb.top - eb.height() * 0.9f, cx + w * 0.115f, eb.bottom + eb.height() * 0.9f)))
+    }
+
     /** ⑨⑫ の「真ん中あたり」 */
     private fun center(w: Float, h: Float) = RectF(w * 0.38f, h * 0.35f, w * 0.62f, h * 0.72f)
 
     /** 採取ガイドの画面判定（②〜⑤） */
     private fun gatherText(lines: List<Line>, bmp: Bitmap, w: Float, h: Float, target: String): Result {
+
+        // 狩り場の入場（3 パターン）
+        enterScreen(lines, w, h)?.let { return it }
 
         // ⑤ 入手方法の選択パネル → いちばん上の行
         lines.firstOrNull { it.text.contains("入手方法を選択") }?.let { heading ->
