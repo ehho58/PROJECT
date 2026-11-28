@@ -89,8 +89,14 @@ object Analyzer {
         gatherText(linesOf(text), bmp, bmp.width.toFloat(), bmp.height.toFloat(), target)
 
     /** 修理モードの手順。この順番でしか進まない */
-    /** optional = 条件付きの手順（その画面が出なければ飛ばして次へ進んでよい） */
-    enum class RepairStep(val label: String, val action: String, val optional: Boolean = false) {
+    /**
+     * optional = 条件付きの手順（その画面が出なければ飛ばして次へ進んでよい）
+     * sticky = 画面の読み取りが一瞬途切れても、次の手順の画面になるまで枠を出し続ける（真ん中を光らせる手順）
+     */
+    enum class RepairStep(
+        val label: String, val action: String,
+        val optional: Boolean = false, val sticky: Boolean = false,
+    ) {
         S1("①", "キャンセルを押す"),
         S1_1("①-1", "×で詳細を閉じる"),
         S1_2("①-2", "×でバッグを閉じる"),
@@ -103,10 +109,13 @@ object Analyzer {
         S7_1("⑦-1", "退出を押す"),
         S7_2("⑦-2", "スキップを押す", optional = true),
         S8("⑧", "修理を押す"),
-        S9("⑨", "会話を進める"),
+        S9("⑨", "会話を進める", sticky = true),
         S10("⑩", "全部修理を押す"),
         S11("⑪", "修理を押す"),
-        S12("⑫", "修理完了");
+        S12("⑫", "会話を進める（修理完了）", sticky = true),
+        S12_1("⑫-1", "会話終了を押す", optional = true),
+        S12_2("⑫-2", "会話を進める", optional = true, sticky = true),
+        S13("⑬", "フィールドに戻った（採取モードへ）");
 
         val next: RepairStep? get() = entries.getOrNull(ordinal + 1)
 
@@ -219,7 +228,15 @@ object Analyzer {
             )
         }
         // ⑫ 修理完了 → 真ん中
-        if (done != null) out[RepairStep.S12] = listOf(center(w, h))
+        val talkEnd = find("会話終了")
+        if (done != null && talkEnd == null) out[RepairStep.S12] = listOf(center(w, h))
+        // ⑫-1（条件付き）修理完了のあと下部に「会話終了」→「会話終了」ボタン
+        if (done != null && talkEnd != null && talkEnd.box.centerY() > h * 0.8f) {
+            val b = subBox(talkEnd, "会話終了")
+            out[RepairStep.S12_1] = listOf(RectF(b.left - w * 0.03f, b.top - b.height() * 0.7f, b.right + w * 0.015f, b.bottom + b.height() * 0.7f))
+        }
+        // ⑫-2（条件付き）そのあと選択肢のない会話が続く → 真ん中
+        if (find("会話ログ") != null && talkEnd == null) out[RepairStep.S12_2] = listOf(center(w, h))
         return out
     }
 

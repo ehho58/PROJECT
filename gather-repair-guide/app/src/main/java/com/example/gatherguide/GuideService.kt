@@ -34,6 +34,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private var windowManager: WindowManager? = null
     private var view: HighlightView? = null
     private var toggle: ModeToggleView? = null
+    /** sticky な手順で、読み取りが途切れたときに出し続ける直前の枠 */
+    private var lastRepairRects: List<RectF> = emptyList()
     private var running = false
     private var busy = false
     private var compassSince = 0L
@@ -65,6 +67,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
             Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP -> {
                 compassSince = 0
+                lastRepairRects = emptyList()
                 updateToggle()
             }
         }
@@ -224,7 +227,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 } else {
                     val mr = w * 0.057f
                     mapOf(Analyzer.RepairStep.S2 to listOf(RectF(w * 0.9325f - mr, h * 0.1024f - mr, w * 0.9325f + mr, h * 0.1024f + mr)))
-                }
+                } + (Analyzer.RepairStep.S13 to emptyList()) // ⑬ 方位磁石の画面に戻った
                 resolveRepair(cands, screen, circles)
                 scheduleNext()
             } else {
@@ -286,14 +289,26 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             // 次の手順（次が条件付きの手順なら、それを飛ばした先も）の画面なら進める
             else -> cur.nextCandidates.firstOrNull { it in cands }?.also { Prefs.setRepairStep(this, it) }
         }
+        if (step == null && cur.sticky && lastRepairRects.isNotEmpty()) {
+            // 真ん中を光らせる手順は、次の手順の画面になるまで光らせ続ける
+            show("修理${cur.label} ${cur.action}", "", lastRepairRects, screen, circles)
+            return
+        }
         if (step == null) {
             show("修理${cur.label} 待機中", "次は ${next?.label ?: "—"}（${next?.action ?: ""}）の画面を待っています",
                 emptyList(), screen, circles)
             return
         }
         val rects = cands.getValue(step)
+        lastRepairRects = rects
+        if (step == Analyzer.RepairStep.S13) {
+            // ⑬ フィールド（方位磁石）に戻ったので修理モードを終了し、採取モードへ
+            lastRepairRects = emptyList()
+            show("修理⑬ 修理モード終了", "採取モードに切り替えました", emptyList(), screen, circles)
+            Prefs.setRepair(this, false)
+            return
+        }
         show("修理${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
-        if (step == Analyzer.RepairStep.S12) Prefs.setRepair(this, false) // 修理完了 → 採取モードへ
     }
 
     private fun updateToggle() {
