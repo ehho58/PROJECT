@@ -22,8 +22,8 @@ class ModeToggleView(context: Context, private val onToggle: () -> Unit) : TextV
         setOnClickListener { onToggle() }
     }
 
-    fun setRepair(repair: Boolean) {
-        text = if (repair) "🔧 修理モード  ⇄" else "⛏ 採取モード  ⇄"
+    fun setRepair(repair: Boolean, stepLabel: String = "") {
+        text = if (repair) "🔧 修理モード $stepLabel  ⇄" else "⛏ 採取モード  ⇄"
         background = GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
             setColor(if (repair) Color.argb(215, 230, 110, 20) else Color.argb(215, 30, 150, 90))

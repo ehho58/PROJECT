@@ -59,9 +59,9 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         when (key) {
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
-            Prefs.KEY_REPAIR -> {
+            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP -> {
                 compassSince = 0
-                toggle?.setRepair(Prefs.isRepair(this))
+                updateToggle()
             }
         }
     }
@@ -90,7 +90,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
         // 画面中央上部のモード切り替えボタン（このボタンだけはタッチを受け付ける）
         val t = ModeToggleView(this) { Prefs.setRepair(this, !Prefs.isRepair(this)) }
-        t.setRepair(Prefs.isRepair(this))
+        toggle = t
+        updateToggle()
         val tlp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -106,7 +107,6 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             title = "GatherGuideModeToggle"
         }
         windowManager?.addView(t, tlp)
-        toggle = t
 
         Live.step = "開始"
         handler.post(loop)
@@ -197,27 +197,30 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         when (button) {
             Analyzer.Button.MOVING -> {
                 compassSince = 0
-                show("⑥ 移動・採集中", "方位磁石に戻るのを待っています", emptyList(), screen, circles)
+                if (Prefs.isRepair(this)) {
+                    val cur = Prefs.repairStep(this)
+                    show("修理${cur.label} 移動中", "次は ${cur.next?.label ?: "—"} の画面", emptyList(), screen, circles)
+                } else {
+                    show("⑥ 移動・採集中", "方位磁石に戻るのを待っています", emptyList(), screen, circles)
+                }
                 scheduleNext()
             }
             Analyzer.Button.COMPASS -> if (Prefs.isRepair(this)) {
                 compassMiss = 0
                 compassSince = 0
-                // フィールド（またはマイホーム）に戻ったので「画面を閉じる段階」は終わり
-                if (Prefs.isClosing(this)) Prefs.setClosing(this, false)
-                // 修理モード: マイホーム（バッグの上に緑のアイコン 2 つ）ならバッグ、それ以外はミニマップ
+                // 修理モード: マイホーム（バッグの上に緑のアイコン 2 つ）なら⑤バッグ、それ以外は②ミニマップ
                 val w = screen.width().toFloat()
                 val h = screen.height().toFloat()
                 val r = w * 0.0225f
                 fun icon(cx: Float) = RectF(cx - r, h * 0.7984f - r, cx + r, h * 0.7984f + r)
                 val atHome = listOf(icon(w * 0.8075f), icon(w * 0.874f)).all { greenRatio(hw, it, winLeft, winTop) >= 0.3f }
-                if (atHome) {
-                    show("修理⑤ バッグを開く", "", listOf(bag), screen, circles)
+                val cands = if (atHome) {
+                    mapOf(Analyzer.RepairStep.S5 to listOf(bag))
                 } else {
                     val mr = w * 0.057f
-                    val mini = RectF(w * 0.9325f - mr, h * 0.1024f - mr, w * 0.9325f + mr, h * 0.1024f + mr)
-                    show("修理② マップを開く", "", listOf(mini), screen, circles)
+                    mapOf(Analyzer.RepairStep.S2 to listOf(RectF(w * 0.9325f - mr, h * 0.1024f - mr, w * 0.9325f + mr, h * 0.1024f + mr)))
                 }
+                resolveRepair(cands, screen, circles)
                 scheduleNext()
             } else {
                 compassMiss = 0
@@ -240,12 +243,20 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 recognizer.process(InputImage.fromBitmap(full, 0))
                     .addOnSuccessListener { text ->
                         if (running) {
-                            val r = Analyzer.analyzeText(text, full, Prefs.target(this), Prefs.isRepair(this), Prefs.isClosing(this))
-                            r.repair?.let { if (it != Prefs.isRepair(this)) Prefs.setRepair(this, it) }
-                            // 修理③ 家のマークは文字がないので色で探す
-                            val base = if (r.step.startsWith("修理③")) listOfNotNull(findHouse(full)) else r.rects
-                            val rects = base.map { RectF(it).apply { offset(winLeft.toFloat(), winTop.toFloat()) } }
-                            show(r.step, r.detail, rects, screen, circles)
+                            // 採取モード中に「クエストに必要なアイテムがありません」→ 修理モード①から開始
+                            if (!Prefs.isRepair(this) && Analyzer.hasBrokenDialog(text)) Prefs.setRepair(this, true)
+
+                            val off = { r: RectF -> RectF(r).apply { offset(winLeft.toFloat(), winTop.toFloat()) } }
+                            if (Prefs.isRepair(this)) {
+                                val cands = Analyzer.repairCandidates(text, full).mapValues { (step, rects) ->
+                                    // ③ 家のマークは文字がないので色で探す
+                                    (if (step == Analyzer.RepairStep.S3) listOfNotNull(findHouse(full)) else rects).map(off)
+                                }
+                                resolveRepair(cands, screen, circles)
+                            } else {
+                                val r = Analyzer.analyzeText(text, full, Prefs.target(this))
+                                show(r.step, r.detail, r.rects.map(off), screen, circles)
+                            }
                         }
                         scheduleNext()
                     }
@@ -255,6 +266,33 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                     }
             }
         }
+    }
+
+    /**
+     * 修理モードの手順を順番どおりに進める。
+     * いまの画面が「今の手順」か「すぐ次の手順」に当てはまるときだけ枠を出し、次の手順なら 1 つ進める。
+     * それ以外（順番に合わない画面）では何も光らせない。⑫に進んだら修理モードを終了する。
+     */
+    private fun resolveRepair(cands: Map<Analyzer.RepairStep, List<RectF>>, screen: Rect, circles: List<Pair<RectF, Boolean>>) {
+        val cur = Prefs.repairStep(this)
+        val next = cur.next
+        val step = when {
+            cur in cands -> cur
+            next != null && next in cands -> next.also { Prefs.setRepairStep(this, it) }
+            else -> null
+        }
+        if (step == null) {
+            show("修理${cur.label} 待機中", "次は ${next?.label ?: "—"}（${next?.action ?: ""}）の画面を待っています",
+                emptyList(), screen, circles)
+            return
+        }
+        val rects = cands.getValue(step)
+        show("修理${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
+        if (step == Analyzer.RepairStep.S12) Prefs.setRepair(this, false) // 修理完了 → 採取モードへ
+    }
+
+    private fun updateToggle() {
+        toggle?.setRepair(Prefs.isRepair(this), Prefs.repairStep(this).label)
     }
 
     /** 画面座標の円内で、アイコンの明るい緑の画素の割合（マイホーム判定用。家の中 48〜57% / フィールド 0%） */

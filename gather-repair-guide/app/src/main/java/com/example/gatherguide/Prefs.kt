@@ -12,7 +12,7 @@ object Prefs {
     const val KEY_INTERVAL = "interval"    // 監視間隔 ms
     const val KEY_SHOW_AREAS = "showAreas" // 判定領域を表示（調整用）
     const val KEY_REPAIR = "repair"        // true = 修理モード / false = 採取モード
-    const val KEY_CLOSING = "closing"      // 修理モードの「画面を閉じる段階」（①〜①-2。フィールドに戻ると解除）
+    const val KEY_REPAIR_STEP = "repairStep" // 修理モードの現在の手順（RepairStep の順番）
 
     // 右下のボタン（方位磁石）とバッグのボタンの位置。中心は画面の幅・高さに対する ‰、半径は幅に対する ‰
     const val KEY_ACT_X = "actX"
@@ -42,12 +42,15 @@ object Prefs {
     fun setActive(ctx: Context, v: Boolean) = of(ctx).edit().putBoolean(KEY_ACTIVE, v).apply()
 
     fun isRepair(ctx: Context) = bool(ctx, KEY_REPAIR, false)
-    /** 修理モードに入るときは「画面を閉じる段階」から始める */
+    /** 修理モードに入るときは必ず①から始める */
     fun setRepair(ctx: Context, v: Boolean) =
-        of(ctx).edit().putBoolean(KEY_REPAIR, v).putBoolean(KEY_CLOSING, v).apply()
+        of(ctx).edit().putBoolean(KEY_REPAIR, v).putInt(KEY_REPAIR_STEP, 0).apply()
 
-    fun isClosing(ctx: Context) = bool(ctx, KEY_CLOSING, false)
-    fun setClosing(ctx: Context, v: Boolean) = of(ctx).edit().putBoolean(KEY_CLOSING, v).apply()
+    fun repairStep(ctx: Context): Analyzer.RepairStep =
+        Analyzer.RepairStep.entries.getOrElse(of(ctx).getInt(KEY_REPAIR_STEP, 0)) { Analyzer.RepairStep.S1 }
+
+    fun setRepairStep(ctx: Context, step: Analyzer.RepairStep) =
+        of(ctx).edit().putInt(KEY_REPAIR_STEP, step.ordinal).apply()
 
     fun target(ctx: Context) = (of(ctx).getString(KEY_TARGET, DEFAULT_TARGET) ?: "").trim()
 }

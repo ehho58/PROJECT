@@ -46,8 +46,7 @@ object Analyzer {
         }
     }
 
-    /** repair: null = 修理モードを変更しない / true = 開始 / false = 終了 */
-    class Result(val step: String, val detail: String, val rects: List<RectF>, val repair: Boolean? = null)
+    class Result(val step: String, val detail: String, val rects: List<RectF>)
 
     private class Line(val text: String, val box: Rect, val raw: Text.Line)
 
@@ -78,93 +77,116 @@ object Analyzer {
         )
     }
 
-    /** 文字認識の結果から、いまどの手順の画面かを判定し、光らせる場所を返す（座標はビットマップ座標）。 */
-    fun analyzeText(text: Text, bmp: Bitmap, target: String, repair: Boolean, closing: Boolean): Result {
-        val w = bmp.width.toFloat()
-        val h = bmp.height.toFloat()
-        val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
-            l.boundingBox?.let { Line(l.text.replace(Regex("\\s"), ""), it, l) }
-        }
-
-        // 修理⑫ 修理完了 → 真ん中を光らせて修理モード終了（モードに関係なく判定）
-        if (lines.any { it.text.contains("修理、完了") || it.text.contains("修理完了") }) {
-            return Result("修理⑫ 修理完了（修理モード終了）", "", listOf(center(w, h)), repair = false)
-        }
-        // 修理① 道具が壊れた →「キャンセル」を光らせて修理モード開始
-        if (lines.any { it.text.contains("クエストに必要なアイテム") }) {
-            val cancel = lines.firstOrNull { it.text.contains("キャンセル") }
-            val rects = cancel?.let { listOf(pad(subBox(it, "キャンセル"), it.box.height() * 0.6f)) } ?: emptyList()
-            return Result("修理① キャンセルを押す", "修理モードを開始しました", rects, repair = true)
-        }
-        return if (repair) repairText(lines, w, h, closing) else gatherText(lines, bmp, w, h, target)
+    private fun linesOf(text: Text) = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+        l.boundingBox?.let { Line(l.text.replace(Regex("\\s"), ""), it, l) }
     }
 
-    /** 修理モード中の画面判定（③④⑥〜⑪） */
-    private fun repairText(lines: List<Line>, w: Float, h: Float, closing: Boolean): Result {
+    /** 「クエストに必要なアイテムがありません」（道具が壊れた）が出ているか */
+    fun hasBrokenDialog(text: Text) = linesOf(text).any { it.text.contains("クエストに必要なアイテム") }
+
+    /** 採取モードの画面判定（座標はビットマップ座標） */
+    fun analyzeText(text: Text, bmp: Bitmap, target: String): Result =
+        gatherText(linesOf(text), bmp, bmp.width.toFloat(), bmp.height.toFloat(), target)
+
+    /** 修理モードの手順。この順番でしか進まない */
+    enum class RepairStep(val label: String, val action: String) {
+        S1("①", "キャンセルを押す"),
+        S1_1("①-1", "×で詳細を閉じる"),
+        S1_2("①-2", "×でバッグを閉じる"),
+        S2("②", "マップを開く"),
+        S3("③", "家のマークを押す"),
+        S4("④", "即時移動を押す"),
+        S5("⑤", "バッグを開く"),
+        S6("⑥", "装備枠を押す"),
+        S7("⑦", "刻印強化しに行くを押す"),
+        S8("⑧", "修理を押す"),
+        S9("⑨", "会話を進める"),
+        S10("⑩", "全部修理を押す"),
+        S11("⑪", "修理を押す"),
+        S12("⑫", "修理完了");
+
+        val next: RepairStep? get() = entries.getOrNull(ordinal + 1)
+        val prev: RepairStep? get() = entries.getOrNull(ordinal - 1)
+    }
+
+    /**
+     * 修理モードで、いまの画面がどの手順の画面に当てはまるかを列挙する（複数当てはまることもある）。
+     * どれを採用するか（今の手順か、すぐ次の手順だけ）は GuideService 側で決める。
+     * ② ⑤（フィールド・マイホーム）は右下ボタンの色で判定するのでここには含まない。
+     * ③ の家マークは色で探すので、矩形は空で返す。
+     */
+    fun repairCandidates(text: Text, bmp: Bitmap): Map<RepairStep, List<RectF>> {
+        val lines = linesOf(text)
+        val w = bmp.width.toFloat()
+        val h = bmp.height.toFloat()
         fun find(k: String) = lines.firstOrNull { it.text.contains(k) }
+        val out = LinkedHashMap<RepairStep, List<RectF>>()
+
+        val dialog = find("クエストに必要なアイテム") != null
+        val detailLink = lines.any { it.text.startsWith("入手方法") }
+        val goEngrave = find("刻印強化しに行")
         val bagScreen = lines.any {
             (it.text.contains("アイテム") || it.text.contains("装備")) && it.box.centerY() > h * 0.85f && it.box.right > w * 0.5f
         }
+        val done = find("修理、完了") ?: find("修理完了")
+        val close = RectF(w * 0.94f, h * 0.048f - w * 0.03f, w - 4f, h * 0.048f + w * 0.03f)
 
-        // ①-1 / ①-2 画面を閉じる段階: アイテムの詳細・バッグ画面では右上の「×」（⑥ の装備枠は光らせない）
-        if (closing) {
-            val close = RectF(w * 0.94f, h * 0.048f - w * 0.03f, w * 1.0f - 4f, h * 0.048f + w * 0.03f)
-            if (lines.any { it.text.startsWith("入手方法") }) return Result("修理①-1 ×で詳細を閉じる", "", listOf(close))
-            if (bagScreen) return Result("修理①-2 ×でバッグを閉じる", "", listOf(close))
-            return Result("修理モード（画面を閉じる段階）", "フィールドに戻るのを待っています", emptyList())
+        // ① 道具が壊れた →「キャンセル」
+        if (dialog) {
+            val cancel = find("キャンセル")
+            out[RepairStep.S1] = listOfNotNull(cancel?.let { pad(subBox(it, "キャンセル"), it.box.height() * 0.6f) })
         }
-
-        // ④ マイホームの詳細 →「即時移動」ボタン（ボタンは幅 39%）
+        // ①-1 アイテムの詳細 → 右上の×
+        if (!dialog && detailLink) out[RepairStep.S1_1] = listOf(close)
+        // ①-2 バッグ画面 → 右上の×
+        if (!dialog && !detailLink && goEngrave == null && bagScreen) out[RepairStep.S1_2] = listOf(close)
+        // ③ 全体マップ（下部に「マップ」「アルバイト」のタブ）
+        if (find("アルバイト") != null && lines.any { it.text.contains("マップ") && it.box.centerY() > h * 0.85f }) {
+            out[RepairStep.S3] = emptyList()
+        }
+        // ④ マイホームの詳細 →「即時移動」ボタン（幅 39%）
         find("即時移動")?.let { l ->
             val b = subBox(l, "即時移動")
             val cx = b.exactCenterX()
-            val rect = RectF(cx - w * 0.195f, b.top - b.height() * 0.9f, cx + w * 0.195f, b.bottom + b.height() * 0.9f)
-            return Result("修理④ 即時移動を押す", "", listOf(rect))
+            out[RepairStep.S4] = listOf(RectF(cx - w * 0.195f, b.top - b.height() * 0.9f, cx + w * 0.195f, b.bottom + b.height() * 0.9f))
+        }
+        // ⑥ バッグ画面 → 左の列の下から 3 つめの装備枠（位置固定）
+        if (!dialog && !detailLink && goEngrave == null && bagScreen) {
+            out[RepairStep.S6] = listOf(RectF(w * 0.061f, h * 0.384f, w * 0.118f, h * 0.476f))
         }
         // ⑦ 装備の詳細 →「刻印強化しに行く」
-        find("刻印強化しに行")?.let { l ->
+        goEngrave?.let { l ->
             val b = subBox(l, l.text.substring(l.text.indexOf("刻印強化")))
-            val rect = RectF(b.left - w * 0.04f, b.top - b.height() * 0.7f, b.right + w * 0.015f, b.bottom + b.height() * 0.7f)
-            return Result("修理⑦ 刻印強化しに行くを押す", "", listOf(rect))
-        }
-        // ⑩ 修理画面 →「全部修理」（左の金額も含める）
-        find("全部修理")?.let { l ->
-            val b = subBox(l, "全部修理")
-            val rect = RectF(b.left - w * 0.08f, b.top - b.height() * 0.6f, b.right + w * 0.015f, b.bottom + b.height() * 0.6f)
-            return Result("修理⑩ 全部修理を押す", "", listOf(rect))
-        }
-        // ⑪ 修理の確認 → 真ん中下の「修理」ボタン（幅 39%）
-        if (find("修理しますか") != null) {
-            val btn = lines.filter { it.text.endsWith("修理") && it.box.centerY() > h * 0.8f }
-                .maxByOrNull { it.box.centerY() }
-            val rect = if (btn != null) {
-                RectF(w * 0.305f, btn.box.top - btn.box.height() * 0.8f,
-                    w * 0.695f, btn.box.bottom + btn.box.height() * 0.8f)
-            } else RectF(w * 0.305f, h * 0.888f, w * 0.695f, h * 0.968f)
-            return Result("修理⑪ 修理を押す", "", listOf(rect))
+            out[RepairStep.S7] = listOf(RectF(b.left - w * 0.04f, b.top - b.height() * 0.7f, b.right + w * 0.015f, b.bottom + b.height() * 0.7f))
         }
         // ⑧ 鍛冶屋との会話（選択肢あり）→「修理」ボタン
         if (find("会話終了") != null) {
             val btn = lines.firstOrNull { it.text == "修理" || (it.text.startsWith("修理") && it.text.length <= 3) }
-            val rect = btn?.let {
+            out[RepairStep.S8] = listOfNotNull(btn?.let {
                 val b = subBox(it, "修理")
                 RectF(b.left - w * 0.015f, b.top - b.height() * 0.8f, b.left + w * 0.17f, b.bottom + b.height() * 0.8f)
-            }
-            return Result("修理⑧ 修理を押す", if (rect == null) "「修理」を読み取れません" else "", listOfNotNull(rect))
+            })
         }
         // ⑨ 会話（選択肢なし）→ 真ん中
-        if (find("会話ログ") != null) {
-            return Result("修理⑨ 会話を進める", "", listOf(center(w, h)))
+        if (find("会話ログ") != null && find("会話終了") == null && done == null) {
+            out[RepairStep.S9] = listOf(center(w, h))
         }
-        // ③ 全体マップ → 中央下の家マーク（色で探す。座標は GuideService 側で求める）
-        if (find("アルバイト") != null && lines.any { it.text.contains("マップ") && it.box.centerY() > h * 0.85f }) {
-            return Result("修理③ 家のマークを押す", "", emptyList())
+        // ⑩ 修理画面 →「全部修理」（左の金額も含める）
+        find("全部修理")?.let { l ->
+            val b = subBox(l, "全部修理")
+            out[RepairStep.S10] = listOf(RectF(b.left - w * 0.08f, b.top - b.height() * 0.6f, b.right + w * 0.015f, b.bottom + b.height() * 0.6f))
         }
-        // ⑥ バッグ画面 → 左の列の下から 3 つめの装備枠（位置固定）
-        if (bagScreen) {
-            return Result("修理⑥ 装備枠を押す", "", listOf(RectF(w * 0.061f, h * 0.384f, w * 0.118f, h * 0.476f)))
+        // ⑪ 修理の確認 → 真ん中下の「修理」ボタン（幅 39%）
+        if (find("修理しますか") != null) {
+            val btn = lines.filter { it.text.endsWith("修理") && it.box.centerY() > h * 0.8f }.maxByOrNull { it.box.centerY() }
+            out[RepairStep.S11] = listOf(
+                if (btn != null) RectF(w * 0.305f, btn.box.top - btn.box.height() * 0.8f, w * 0.695f, btn.box.bottom + btn.box.height() * 0.8f)
+                else RectF(w * 0.305f, h * 0.888f, w * 0.695f, h * 0.968f)
+            )
         }
-        return Result("修理モード", "対象の画面ではありません", emptyList())
+        // ⑫ 修理完了 → 真ん中
+        if (done != null) out[RepairStep.S12] = listOf(center(w, h))
+        return out
     }
 
     /** ⑨⑫ の「真ん中あたり」 */

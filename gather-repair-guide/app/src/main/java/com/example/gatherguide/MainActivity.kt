@@ -35,7 +35,8 @@ class MainActivity : Activity() {
 
     private val liveUpdater = object : Runnable {
         override fun run() {
-            val mode = if (Prefs.isRepair(this@MainActivity)) "🔧 修理モード" else "⛏ 採取モード"
+            val mode = if (Prefs.isRepair(this@MainActivity))
+                "🔧 修理モード（手順 ${Prefs.repairStep(this@MainActivity).label}）" else "⛏ 採取モード"
             live.text = "モード: $mode\n現在: ${Live.step}" + if (Live.detail.isNotEmpty()) "\n${Live.detail}" else ""
             handler.postDelayed(this, 300)
         }
@@ -79,6 +80,18 @@ class MainActivity : Activity() {
             text = "採取モード／修理モードを切り替える"
             setOnClickListener { Prefs.setRepair(this@MainActivity, !Prefs.isRepair(this@MainActivity)) }
         })
+        // 読み取りに失敗して先に進めないとき用に、修理の手順を手動で 1 つずつ動かす
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(Button(this@MainActivity).apply {
+                text = "◀ 修理の前の手順へ"
+                setOnClickListener { Prefs.repairStep(this@MainActivity).prev?.let { Prefs.setRepairStep(this@MainActivity, it) } }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "修理の次の手順へ ▶"
+                setOnClickListener { Prefs.repairStep(this@MainActivity).next?.let { Prefs.setRepairStep(this@MainActivity, it) } }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        })
 
         root.addView(label("探すアイテム名（一覧の表記と同じ文字。一部だけでも可）"))
         root.addView(EditText(this).apply {
@@ -117,7 +130,7 @@ class MainActivity : Activity() {
                 "④ アイテムの詳細 →「入手方法」\n" +
                 "⑤ 入手方法の一覧 → いちばん上の行\n" +
                 "⑥ 移動・採集中 → 方位磁石に戻ったら①へ\n\n" +
-                "【修理モード】「クエストに必要なアイテムがありません」で開始\n" +
+                "【修理モード】「クエストに必要なアイテムがありません」で①から開始。必ず順番どおりに進む\n" +
                 "① キャンセル　①-1 詳細の×　①-2 バッグの×\n" +
                 "② ミニマップ　③ 家のマーク　④ 即時移動\n" +
                 "⑤ マイホームでバッグ　⑥ 下から3つめの装備枠　⑦ 刻印強化しに行く\n" +
