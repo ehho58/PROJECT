@@ -79,7 +79,7 @@ object Analyzer {
     }
 
     /** 文字認識の結果から、いまどの手順の画面かを判定し、光らせる場所を返す（座標はビットマップ座標）。 */
-    fun analyzeText(text: Text, bmp: Bitmap, target: String, repair: Boolean): Result {
+    fun analyzeText(text: Text, bmp: Bitmap, target: String, repair: Boolean, closing: Boolean): Result {
         val w = bmp.width.toFloat()
         val h = bmp.height.toFloat()
         val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
@@ -96,12 +96,23 @@ object Analyzer {
             val rects = cancel?.let { listOf(pad(subBox(it, "キャンセル"), it.box.height() * 0.6f)) } ?: emptyList()
             return Result("修理① キャンセルを押す", "修理モードを開始しました", rects, repair = true)
         }
-        return if (repair) repairText(lines, w, h) else gatherText(lines, bmp, w, h, target)
+        return if (repair) repairText(lines, w, h, closing) else gatherText(lines, bmp, w, h, target)
     }
 
     /** 修理モード中の画面判定（③④⑥〜⑪） */
-    private fun repairText(lines: List<Line>, w: Float, h: Float): Result {
+    private fun repairText(lines: List<Line>, w: Float, h: Float, closing: Boolean): Result {
         fun find(k: String) = lines.firstOrNull { it.text.contains(k) }
+        val bagScreen = lines.any {
+            (it.text.contains("アイテム") || it.text.contains("装備")) && it.box.centerY() > h * 0.85f && it.box.right > w * 0.5f
+        }
+
+        // ①-1 / ①-2 画面を閉じる段階: アイテムの詳細・バッグ画面では右上の「×」（⑥ の装備枠は光らせない）
+        if (closing) {
+            val close = RectF(w * 0.94f, h * 0.048f - w * 0.03f, w * 1.0f - 4f, h * 0.048f + w * 0.03f)
+            if (lines.any { it.text.startsWith("入手方法") }) return Result("修理①-1 ×で詳細を閉じる", "", listOf(close))
+            if (bagScreen) return Result("修理①-2 ×でバッグを閉じる", "", listOf(close))
+            return Result("修理モード（画面を閉じる段階）", "フィールドに戻るのを待っています", emptyList())
+        }
 
         // ④ マイホームの詳細 →「即時移動」ボタン（ボタンは幅 39%）
         find("即時移動")?.let { l ->
@@ -150,7 +161,7 @@ object Analyzer {
             return Result("修理③ 家のマークを押す", "", emptyList())
         }
         // ⑥ バッグ画面 → 左の列の下から 3 つめの装備枠（位置固定）
-        if (lines.any { (it.text.contains("アイテム") || it.text.contains("装備")) && it.box.centerY() > h * 0.85f && it.box.right > w * 0.5f }) {
+        if (bagScreen) {
             return Result("修理⑥ 装備枠を押す", "", listOf(RectF(w * 0.061f, h * 0.384f, w * 0.118f, h * 0.476f)))
         }
         return Result("修理モード", "対象の画面ではありません", emptyList())

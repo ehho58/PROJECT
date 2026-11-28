@@ -203,6 +203,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             Analyzer.Button.COMPASS -> if (Prefs.isRepair(this)) {
                 compassMiss = 0
                 compassSince = 0
+                // フィールド（またはマイホーム）に戻ったので「画面を閉じる段階」は終わり
+                if (Prefs.isClosing(this)) Prefs.setClosing(this, false)
                 // 修理モード: マイホーム（バッグの上に緑のアイコン 2 つ）ならバッグ、それ以外はミニマップ
                 val w = screen.width().toFloat()
                 val h = screen.height().toFloat()
@@ -238,7 +240,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 recognizer.process(InputImage.fromBitmap(full, 0))
                     .addOnSuccessListener { text ->
                         if (running) {
-                            val r = Analyzer.analyzeText(text, full, Prefs.target(this), Prefs.isRepair(this))
+                            val r = Analyzer.analyzeText(text, full, Prefs.target(this), Prefs.isRepair(this), Prefs.isClosing(this))
                             r.repair?.let { if (it != Prefs.isRepair(this)) Prefs.setRepair(this, it) }
                             // 修理③ 家のマークは文字がないので色で探す
                             val base = if (r.step.startsWith("修理③")) listOfNotNull(findHouse(full)) else r.rects
