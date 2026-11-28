@@ -1,0 +1,27 @@
+name: Build GatherRepairGuide APK
+
+on:
+  push:
+    paths:
+      - "gather-repair-guide/**"
+      - ".github/workflows/build-gather-repair-guide.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gather-repair-guide
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # ubuntu-latest には Android SDK が入っている（ANDROID_HOME 設定済み）
+      - run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GatherRepairGuide-apk
+          path: gather-repair-guide/app/build/outputs/apk/release/*.apk

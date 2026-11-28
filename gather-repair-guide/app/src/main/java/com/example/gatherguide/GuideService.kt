@@ -1,0 +1,308 @@
+package com.example.gatherguide
+
+import android.accessibilityservice.AccessibilityService
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+
+/**
+ * 採取の手順をガイドする。画面を定期的に読み取り、次に押す場所に赤枠を表示するだけで、
+ * タップなどの操作は一切行わない。
+ *
+ *  ⑥/① フィールド: 右下ボタンを色で判定。方位磁石が N 秒続いたらバッグボタンを光らせる
+ *  ②〜⑤ バッグ以降: 文字認識で画面を判定し、該当箇所を光らせる
+ */
+class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var windowManager: WindowManager? = null
+    private var view: HighlightView? = null
+    private var toggle: ModeToggleView? = null
+    private var running = false
+    private var busy = false
+    private var compassSince = 0L
+    /** 方位磁石の判定が連続で外れた回数（一瞬の誤判定でカウントをやり直さないため） */
+    private var compassMiss = 0
+    private val recognizer by lazy {
+        TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+    }
+
+    private val loop = Runnable { tick() }
+
+    override fun onServiceConnected() {
+        windowManager = getSystemService(WindowManager::class.java)
+        Prefs.of(this).registerOnSharedPreferenceChangeListener(this)
+        if (Prefs.isActive(this)) start()
+    }
+
+    override fun onDestroy() {
+        stop()
+        Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
+        super.onDestroy()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
+        when (key) {
+            Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
+            Prefs.KEY_REPAIR -> {
+                compassSince = 0
+                toggle?.setRepair(Prefs.isRepair(this))
+            }
+        }
+    }
+
+    private fun start() {
+        if (running) return
+        running = true
+        compassSince = 0
+        val v = HighlightView(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setFitInsetsTypes(0)
+            title = "GatherGuideOverlay"
+        }
+        windowManager?.addView(v, lp)
+        view = v
+
+        // 画面中央上部のモード切り替えボタン（このボタンだけはタッチを受け付ける）
+        val t = ModeToggleView(this) { Prefs.setRepair(this, !Prefs.isRepair(this)) }
+        t.setRepair(Prefs.isRepair(this))
+        val tlp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            y = (resources.displayMetrics.density * 8).toInt()
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setFitInsetsTypes(0)
+            title = "GatherGuideModeToggle"
+        }
+        windowManager?.addView(t, tlp)
+        toggle = t
+
+        Live.step = "開始"
+        handler.post(loop)
+    }
+
+    private fun stop() {
+        running = false
+        handler.removeCallbacks(loop)
+        view?.let { windowManager?.removeViewImmediate(it) }
+        view = null
+        toggle?.let { windowManager?.removeViewImmediate(it) }
+        toggle = null
+        Live.step = "停止中"
+        Live.detail = ""
+    }
+
+    private fun scheduleNext() {
+        busy = false
+        if (running) handler.postDelayed(loop, Prefs.int(this, Prefs.KEY_INTERVAL).toLong())
+    }
+
+    /** 設定（‰）から画面座標の円（外接矩形）を求める */
+    private fun circle(screen: Rect, kx: String, ky: String, kr: String): RectF {
+        val cx = screen.left + screen.width() * Prefs.int(this, kx) / 1000f
+        val cy = screen.top + screen.height() * Prefs.int(this, ky) / 1000f
+        val r = screen.width() * Prefs.int(this, kr) / 1000f
+        return RectF(cx - r, cy - r, cx + r, cy + r)
+    }
+
+    private fun tick() {
+        if (!running || busy) return
+        if (!getSystemService(PowerManager::class.java).isInteractive) {
+            handler.postDelayed(loop, 1000)
+            return
+        }
+        // いちばん手前の全画面に近いアプリのウィンドウ（＝ゲーム）を撮る
+        val screen = windowManager!!.maximumWindowMetrics.bounds
+        val b = Rect()
+        val win = windows
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { it.layer }
+            .firstOrNull { it.getBoundsInScreen(b); b.width() * b.height() >= screen.width() * screen.height() / 2 }
+        if (win == null) {
+            show("待機中", "全画面のアプリがありません", emptyList(), screen)
+            handler.postDelayed(loop, 1000)
+            return
+        }
+        win.getBoundsInScreen(b)
+        val winLeft = b.left
+        val winTop = b.top
+
+        busy = true
+        takeScreenshotOfWindow(win.id, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val buffer = result.hardwareBuffer
+                val hw = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                buffer.close()
+                if (hw == null || !running) { scheduleNext(); return }
+                analyze(hw, screen, winLeft, winTop)
+            }
+
+            override fun onFailure(errorCode: Int) {
+                show("読み取れません", if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)
+                    "このアプリは画面保護されています" else "キャプチャ失敗 (code $errorCode)", emptyList(), screen)
+                scheduleNext()
+            }
+        })
+    }
+
+    private fun analyze(hw: Bitmap, screen: Rect, winLeft: Int, winTop: Int) {
+        val act = circle(screen, Prefs.KEY_ACT_X, Prefs.KEY_ACT_Y, Prefs.KEY_ACT_R)
+        val bag = circle(screen, Prefs.KEY_BAG_X, Prefs.KEY_BAG_Y, Prefs.KEY_BAG_R)
+
+        // ---- 右下ボタンの状態（色で判定。ここは軽い処理）
+        val local = Rect(act.left.toInt() - winLeft, act.top.toInt() - winTop,
+            act.right.toInt() - winLeft, act.bottom.toInt() - winTop)
+        val button = if (local.intersect(0, 0, hw.width, hw.height)) {
+            val crop = Bitmap.createBitmap(hw, local.left, local.top, local.width(), local.height())
+            val sw = if (crop.config == Bitmap.Config.HARDWARE) crop.copy(Bitmap.Config.ARGB_8888, false) else crop
+            val px = IntArray(sw.width * sw.height)
+            sw.getPixels(px, 0, sw.width, 0, 0, sw.width, sw.height)
+            Analyzer.classifyButton(px, sw.width, sw.height)
+        } else Analyzer.Button.OTHER
+
+        val circles = if (Prefs.bool(this, Prefs.KEY_SHOW_AREAS, false))
+            listOf(act to (button == Analyzer.Button.COMPASS), bag to false) else emptyList()
+
+        when (button) {
+            Analyzer.Button.MOVING -> {
+                compassSince = 0
+                show("⑥ 移動・採集中", "方位磁石に戻るのを待っています", emptyList(), screen, circles)
+                scheduleNext()
+            }
+            Analyzer.Button.COMPASS -> if (Prefs.isRepair(this)) {
+                compassMiss = 0
+                compassSince = 0
+                // 修理モード: マイホーム（バッグの上に緑のアイコン 2 つ）ならバッグ、それ以外はミニマップ
+                val w = screen.width().toFloat()
+                val h = screen.height().toFloat()
+                val r = w * 0.0225f
+                fun icon(cx: Float) = RectF(cx - r, h * 0.7984f - r, cx + r, h * 0.7984f + r)
+                val atHome = listOf(icon(w * 0.8075f), icon(w * 0.874f)).all { greenRatio(hw, it, winLeft, winTop) >= 0.3f }
+                if (atHome) {
+                    show("修理⑤ バッグを開く", "", listOf(bag), screen, circles)
+                } else {
+                    val mr = w * 0.057f
+                    val mini = RectF(w * 0.9325f - mr, h * 0.1024f - mr, w * 0.9325f + mr, h * 0.1024f + mr)
+                    show("修理② マップを開く", "", listOf(mini), screen, circles)
+                }
+                scheduleNext()
+            } else {
+                compassMiss = 0
+                val now = SystemClock.uptimeMillis()
+                if (compassSince == 0L) compassSince = now
+                val waitMs = Prefs.int(this, Prefs.KEY_WAIT) * 1000L
+                val elapsed = now - compassSince
+                if (elapsed >= waitMs) {
+                    show("① バッグを開く", "", listOf(bag), screen, circles)
+                } else {
+                    show("① 方位磁石を検出", "あと %.0f 秒でバッグを表示".format((waitMs - elapsed) / 1000f),
+                        emptyList(), screen, circles)
+                }
+                scheduleNext()
+            }
+            Analyzer.Button.OTHER -> {
+                if (++compassMiss >= 3) compassSince = 0
+                // ---- 文字認識（②〜⑤）
+                val full = hw.copy(Bitmap.Config.ARGB_8888, false)
+                recognizer.process(InputImage.fromBitmap(full, 0))
+                    .addOnSuccessListener { text ->
+                        if (running) {
+                            val r = Analyzer.analyzeText(text, full, Prefs.target(this), Prefs.isRepair(this))
+                            r.repair?.let { if (it != Prefs.isRepair(this)) Prefs.setRepair(this, it) }
+                            // 修理③ 家のマークは文字がないので色で探す
+                            val base = if (r.step.startsWith("修理③")) listOfNotNull(findHouse(full)) else r.rects
+                            val rects = base.map { RectF(it).apply { offset(winLeft.toFloat(), winTop.toFloat()) } }
+                            show(r.step, r.detail, rects, screen, circles)
+                        }
+                        scheduleNext()
+                    }
+                    .addOnFailureListener { e ->
+                        show("文字認識エラー", e.message ?: "", emptyList(), screen, circles)
+                        scheduleNext()
+                    }
+            }
+        }
+    }
+
+    /** 画面座標の円内で、アイコンの明るい緑の画素の割合（マイホーム判定用。家の中 48〜57% / フィールド 0%） */
+    private fun greenRatio(hw: Bitmap, rect: RectF, winLeft: Int, winTop: Int): Float {
+        val r = Rect(rect.left.toInt() - winLeft, rect.top.toInt() - winTop,
+            rect.right.toInt() - winLeft, rect.bottom.toInt() - winTop)
+        if (!r.intersect(0, 0, hw.width, hw.height) || r.isEmpty) return 0f
+        val crop = Bitmap.createBitmap(hw, r.left, r.top, r.width(), r.height())
+        val sw = if (crop.config == Bitmap.Config.HARDWARE) crop.copy(Bitmap.Config.ARGB_8888, false) else crop
+        val px = IntArray(sw.width * sw.height)
+        sw.getPixels(px, 0, sw.width, 0, 0, sw.width, sw.height)
+        val cx = sw.width / 2f; val cy = sw.height / 2f; val rr = minOf(cx, cy) * minOf(cx, cy)
+        var n = 0; var g = 0
+        for (y in 0 until sw.height) for (x in 0 until sw.width) {
+            val dx = x - cx; val dy = y - cy
+            if (dx * dx + dy * dy > rr) continue
+            val c = px[y * sw.width + x]
+            val red = android.graphics.Color.red(c); val gr = android.graphics.Color.green(c); val bl = android.graphics.Color.blue(c)
+            n++
+            if (gr > 170 && gr - red > 40 && gr - bl > 10) g++
+        }
+        return if (n == 0) 0f else g.toFloat() / n
+    }
+
+    /** 全体マップ中央下の緑の家マークを色で探す（ビットマップ座標）。計測値: 中心 (49.4%, 94.2%) 付近 */
+    private fun findHouse(bmp: Bitmap): RectF? {
+        val w = bmp.width; val h = bmp.height
+        val x0 = (w * 0.40f).toInt(); val x1 = (w * 0.56f).toInt()
+        val y0 = (h * 0.88f).toInt(); val y1 = h
+        val px = IntArray((x1 - x0) * (y1 - y0))
+        bmp.getPixels(px, 0, x1 - x0, x0, y0, x1 - x0, y1 - y0)
+        var n = 0; var sx = 0L; var sy = 0L
+        for (y in 0 until y1 - y0 step 2) for (x in 0 until x1 - x0 step 2) {
+            val c = px[y * (x1 - x0) + x]
+            val r = android.graphics.Color.red(c); val g = android.graphics.Color.green(c); val b = android.graphics.Color.blue(c)
+            if (g > 150 && g - r > 80 && g - b > 40) { n++; sx += x; sy += y }
+        }
+        if (n < 40) return null
+        val cx = x0 + sx.toFloat() / n
+        val cy = y0 + sy.toFloat() / n
+        val rad = w * 0.038f
+        return RectF(cx - rad, cy - rad, cx + rad, cy + rad)
+    }
+
+    private fun show(
+        step: String, detail: String, rects: List<RectF>, screen: Rect,
+        circles: List<Pair<RectF, Boolean>> = emptyList(),
+    ) {
+        Live.step = step
+        Live.detail = detail
+        view?.show(rects, circles)
+    }
+}
