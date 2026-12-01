@@ -116,6 +116,8 @@ class MainActivity : Activity() {
         check(root, Prefs.KEY_AUTO_TAP, "赤枠が出たら自動でタップする", false)
         slider(root, Prefs.KEY_TAP_WAIT, 1000, 5000) { "タップまでの待ち時間: ${it}ms（最低 1 秒）" }
         slider(root, Prefs.KEY_TAP_JITTER, 0, 3000) { "ランダムなずれ: 0〜${it}ms（毎回この範囲でずらす）" }
+        slider(root, Prefs.KEY_FISH_TAP_WAIT, 0, 1000) { "釣り: アタリからタップまでの待ち時間: ${it}ms" }
+        slider(root, Prefs.KEY_FISH_TAP_JITTER, 0, 1000) { "釣り: ランダムなずれ: 0〜${it}ms" }
 
         root.addView(label("ボタンの位置（通常は変更不要。ずれている場合のみ調整）"))
         check(root, Prefs.KEY_SHOW_AREAS, "判定位置を表示する（方位磁石を検出すると緑になる）", false)

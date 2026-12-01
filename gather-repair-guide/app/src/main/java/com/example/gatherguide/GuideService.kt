@@ -23,7 +23,8 @@ import kotlin.random.Random
 /**
  * 採取の手順をガイドする。画面を定期的に読み取り、次に押す場所に赤枠を表示する。
  * 「自動タップ」がオンなら、赤枠が出てから「待ち時間（既定 1 秒）＋ランダムなずれ（0〜既定 3 秒）」
- * のあとに赤枠の中心をタップする（採取モード・修理モードとも）。
+ * のあとに赤枠の中心をタップする（採取・修理）。釣りのアタリは既定で 0〜1 秒のあいだに 1 回だけタップする。
+ * メニューを開いている間はタップしない。
  *
  *  ⑥/① フィールド: 右下ボタンを色で判定。方位磁石が N 秒続いたらバッグボタンを光らせる
  *  ②〜⑤ バッグ以降: 文字認識で画面を判定し、該当箇所を光らせる
@@ -109,6 +110,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val p = TopPanel(android.view.ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault), object : TopPanel.Host {
             override fun onOpenChanged(open: Boolean) {
                 menuOpen = open
+                if (open) cancelTap()
                 view?.visibility = if (open) android.view.View.INVISIBLE else android.view.View.VISIBLE
             }
             override fun setFocusable(focusable: Boolean) {
@@ -461,7 +463,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     /** 赤枠が出たらタップを予約し、赤枠が消えたら取り消す。 */
     private fun updateAutoTap(step: String, rects: List<RectF>) {
-        if (!running || rects.isEmpty() || !Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) {
+        if (!running || menuOpen || rects.isEmpty() || !Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) {
             cancelTap()
             return
         }
@@ -472,10 +474,15 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         }
     }
 
+    /** 釣りのアタリの赤枠か（釣りは待ち時間を短くし、1 回だけタップする） */
+    private fun isFishTap() = tapStep?.startsWith("釣り") == true
+
     private fun scheduleTap() {
         handler.removeCallbacks(tapRunnable)
-        val jitter = Prefs.int(this, Prefs.KEY_TAP_JITTER)
-        val delay = Prefs.int(this, Prefs.KEY_TAP_WAIT) + if (jitter > 0) Random.nextInt(jitter + 1) else 0
+        val fish = isFishTap()
+        val jitter = Prefs.int(this, if (fish) Prefs.KEY_FISH_TAP_JITTER else Prefs.KEY_TAP_JITTER)
+        val wait = Prefs.int(this, if (fish) Prefs.KEY_FISH_TAP_WAIT else Prefs.KEY_TAP_WAIT)
+        val delay = wait + if (jitter > 0) Random.nextInt(jitter + 1) else 0
         handler.postDelayed(tapRunnable, delay.toLong())
     }
 
@@ -487,7 +494,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     private fun fireTap() {
         val r = tapRect ?: return
-        if (!running) return
+        if (!running || menuOpen) return
         val path = Path().apply { moveTo(r.centerX(), r.centerY()) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
@@ -495,7 +502,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         if (!dispatchGesture(gesture, null, null)) {
             Live.detail = "自動タップできません（ユーザー補助を一度オフ→オンにしてください）"
         }
-        // 同じ赤枠が出たままなら（タップが効かなかったら）、また待ち時間をおいて押し直す
-        scheduleTap()
+        // 同じ赤枠が出たままなら（タップが効かなかったら）、また待ち時間をおいて押し直す。
+        // 釣りはアタリ 1 回につき 1 回だけ（押し直すと釣り上げ後の操作を邪魔するため）
+        if (!isFishTap()) scheduleTap()
     }
 }

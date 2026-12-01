@@ -278,6 +278,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
 
         // 5. 共通設定
         section("共通設定")
+        switchRow("赤枠を自動でタップ", Prefs.bool(ctx, Prefs.KEY_AUTO_TAP, false)) { Prefs.putBool(ctx, Prefs.KEY_AUTO_TAP, it) }
         switchRow("判定位置を表示", Prefs.bool(ctx, Prefs.KEY_SHOW_AREAS, false)) { Prefs.putBool(ctx, Prefs.KEY_SHOW_AREAS, it) }
         val settings = LinearLayout(ctx).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
