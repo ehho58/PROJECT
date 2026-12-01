@@ -33,7 +33,15 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var view: HighlightView? = null
-    private var toggle: ModeToggleView? = null
+    private var panel: TopPanel? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    /** メニュー・モード一覧を開いている間は赤枠を隠す */
+    private var menuOpen = false
+
+    // 釣り（アタリ通知）
+    private var fishLast = false
+    private var fishAlertAt = 0L
+    private var tone: android.media.ToneGenerator? = null
     /** sticky な手順で、読み取りが途切れたときに出し続ける直前の枠 */
     private var lastRepairRects: List<RectF> = emptyList()
     private var running = false
@@ -65,10 +73,12 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         when (key) {
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
-            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP -> {
+            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE, Prefs.KEY_PAUSED -> {
                 compassSince = 0
                 lastRepairRects = emptyList()
-                updateToggle()
+                fishLast = false
+                view?.show(emptyList(), emptyList())
+                panel?.refreshBar()
             }
         }
     }
@@ -95,25 +105,44 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         windowManager?.addView(v, lp)
         view = v
 
-        // 画面中央上部のモード切り替えボタン（このボタンだけはタッチを受け付ける）
-        val t = ModeToggleView(this) { Prefs.setRepair(this, !Prefs.isRepair(this)) }
-        toggle = t
-        updateToggle()
-        val tlp = WindowManager.LayoutParams(
+        // 画面中央上部のモード表示と ☰ メニュー（このウィンドウだけはタッチを受け付ける）
+        val p = TopPanel(android.view.ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault), object : TopPanel.Host {
+            override fun onOpenChanged(open: Boolean) {
+                menuOpen = open
+                view?.visibility = if (open) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            }
+            override fun setFocusable(focusable: Boolean) {
+                val lp = panelParams ?: return
+                lp.flags = if (focusable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                else lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                panel?.let { windowManager?.updateViewLayout(it, lp) }
+            }
+            override fun openSettings() {
+                startActivity(android.content.Intent(this@GuideService, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        })
+        val plp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
             y = (resources.displayMetrics.density * 8).toInt()
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             setFitInsetsTypes(0)
-            title = "GatherGuideModeToggle"
+            title = "GatherGuideTopPanel"
         }
-        windowManager?.addView(t, tlp)
+        windowManager?.addView(p, plp)
+        panel = p
+        panelParams = plp
+        menuOpen = false
 
         Live.step = "開始"
         handler.post(loop)
@@ -125,8 +154,11 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         cancelTap()
         view?.let { windowManager?.removeViewImmediate(it) }
         view = null
-        toggle?.let { windowManager?.removeViewImmediate(it) }
-        toggle = null
+        panel?.let { windowManager?.removeViewImmediate(it) }
+        panel = null
+        panelParams = null
+        tone?.release()
+        tone = null
         Live.step = "停止中"
         Live.detail = ""
     }
@@ -185,6 +217,17 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     }
 
     private fun analyze(hw: Bitmap, screen: Rect, winLeft: Int, winTop: Int) {
+        if (Prefs.isPaused(this)) {
+            show("一時停止中", "メニューから再開できます", emptyList(), screen)
+            scheduleNext()
+            return
+        }
+        // 釣りモード（修理の割り込み中でなければ）はアタリの監視だけ行う
+        if (Prefs.isFish(this) && !Prefs.isRepair(this)) {
+            fishAnalyze(hw, screen, winLeft, winTop)
+            scheduleNext()
+            return
+        }
         val act = circle(screen, Prefs.KEY_ACT_X, Prefs.KEY_ACT_Y, Prefs.KEY_ACT_R)
         val bag = circle(screen, Prefs.KEY_BAG_X, Prefs.KEY_BAG_Y, Prefs.KEY_BAG_R)
 
@@ -302,17 +345,60 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val rects = cands.getValue(step)
         lastRepairRects = rects
         if (step == Analyzer.RepairStep.S13) {
-            // ⑬ フィールド（方位磁石）に戻ったので修理モードを終了し、採取モードへ
+            // ⑬ フィールド（方位磁石）に戻ったので修理の割り込みを終了し、元の作業モードへ
             lastRepairRects = emptyList()
-            show("修理⑬ 修理モード終了", "採取モードに切り替えました", emptyList(), screen, circles)
+            show("修理⑬ 修理終了", "元のモードに戻りました", emptyList(), screen, circles)
             Prefs.setRepair(this, false)
             return
         }
         show("修理${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
     }
 
-    private fun updateToggle() {
-        toggle?.setRepair(Prefs.isRepair(this), Prefs.repairStep(this).label)
+    /**
+     * 釣り（アタリ通知を統合）: 監視領域で指定色に近い画素の割合を測り、しきい値を超えた瞬間に
+     * 振動・音で知らせ、検出中は領域を赤枠で光らせる。
+     */
+    private fun fishAnalyze(hw: Bitmap, screen: Rect, winLeft: Int, winTop: Int) {
+        val w = screen.width().toFloat(); val h = screen.height().toFloat()
+        val l = Prefs.int(this, Prefs.KEY_FISH_L); val t = Prefs.int(this, Prefs.KEY_FISH_T)
+        val r = maxOf(l + 1, Prefs.int(this, Prefs.KEY_FISH_R)); val b = maxOf(t + 1, Prefs.int(this, Prefs.KEY_FISH_B))
+        val region = RectF(screen.left + w * l / 100, screen.top + h * t / 100, screen.left + w * r / 100, screen.top + h * b / 100)
+        val local = Rect(region.left.toInt() - winLeft, region.top.toInt() - winTop, region.right.toInt() - winLeft, region.bottom.toInt() - winTop)
+        if (!local.intersect(0, 0, hw.width, hw.height) || local.isEmpty) {
+            show("釣り 監視中", "監視領域が画面の外です", emptyList(), screen); return
+        }
+        val crop = Bitmap.createBitmap(hw, local.left, local.top, local.width(), local.height())
+        val sw = if (crop.config == Bitmap.Config.HARDWARE) crop.copy(Bitmap.Config.ARGB_8888, false) else crop
+        val px = IntArray(sw.width * sw.height)
+        sw.getPixels(px, 0, sw.width, 0, 0, sw.width, sw.height)
+        val target = Prefs.fishColor(this)
+        val tr = android.graphics.Color.red(target); val tg = android.graphics.Color.green(target); val tb = android.graphics.Color.blue(target)
+        val tol = Prefs.int(this, Prefs.KEY_FISH_TOL); val tol2 = tol * tol
+        var hit = 0
+        for (c in px) {
+            val dr = android.graphics.Color.red(c) - tr; val dg = android.graphics.Color.green(c) - tg; val db = android.graphics.Color.blue(c) - tb
+            if (dr * dr + dg * dg + db * db <= tol2) hit++
+        }
+        val ratio = if (px.isEmpty()) 0f else hit * 100f / px.size
+        val th = Prefs.int(this, Prefs.KEY_FISH_TH) / 10f
+        val detected = ratio >= th
+        val circles = if (Prefs.bool(this, Prefs.KEY_SHOW_AREAS, false)) listOf(region to detected) else emptyList()
+        show(if (detected) "釣り アタリ！" else "釣り 監視中", "一致 %.1f%%（しきい値 %.1f%%）".format(ratio, th),
+            if (detected) listOf(region) else emptyList(), screen, circles)
+
+        val now = SystemClock.uptimeMillis()
+        if (detected && !fishLast && now - fishAlertAt > 1000) {
+            fishAlertAt = now
+            if (Prefs.bool(this, Prefs.KEY_FISH_VIBRATE, true)) {
+                getSystemService(android.os.VibratorManager::class.java).defaultVibrator
+                    .vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 180, 80, 180), -1))
+            }
+            if (Prefs.bool(this, Prefs.KEY_FISH_SOUND, true)) {
+                val tg2 = tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90).also { tone = it }
+                tg2.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 250)
+            }
+        }
+        fishLast = detected
     }
 
     /** 画面座標の円内で、アイコンの明るい緑の画素の割合（マイホーム判定用。家の中 48〜57% / フィールド 0%） */
