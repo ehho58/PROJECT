@@ -35,8 +35,9 @@ class MainActivity : Activity() {
 
     private val liveUpdater = object : Runnable {
         override fun run() {
+            val base = if (Prefs.isFish(this@MainActivity)) "釣りモード" else "採取モード"
             val mode = if (Prefs.isRepair(this@MainActivity))
-                "🔧 修理モード（手順 ${Prefs.repairStep(this@MainActivity).label}）" else "⛏ 採取モード"
+                "$base（修理の割り込み中 手順 ${Prefs.repairStep(this@MainActivity).label}）" else base
             live.text = "モード: $mode\n現在: ${Live.step}" + if (Live.detail.isNotEmpty()) "\n${Live.detail}" else ""
             handler.postDelayed(this, 300)
         }
@@ -77,7 +78,7 @@ class MainActivity : Activity() {
         }
         root.addView(live)
         root.addView(Button(this).apply {
-            text = "採取モード／修理モードを切り替える"
+            text = "修理を開始／終了する"
             setOnClickListener { Prefs.setRepair(this@MainActivity, !Prefs.isRepair(this@MainActivity)) }
         })
         // 読み取りに失敗して先に進めないとき用に、修理の手順を手動で 1 つずつ動かす
@@ -122,7 +123,9 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             setPadding(0, dp(16), 0, 0)
-            text = "モードは自動で切り替わります（画面上部のボタンや上のボタンで手動でも切り替え可）\n\n" +
+            text = "画面上部：モード表示をタップでモードの一覧（採取／釣り）、☰ でメニュー\n" +
+                "修理は道具が壊れると自動で割り込み、⑬で元のモードに戻ります（メニューから手動でも開始・終了可）\n" +
+                "釣りモード：右下ボタンの色でアタリを検出し、振動・音・赤枠で知らせます（設定はメニューから）\n\n" +
                 "【採取モード】\n" +
                 "① 右下が方位磁石のまま設定秒数たつ → バッグ\n" +
                 "② バッグ画面 → 右下の「アイテム」タブ\n" +

@@ -11,7 +11,9 @@ object Prefs {
     const val KEY_WAIT = "wait"            // 方位磁石になってから枠を出すまでの秒数
     const val KEY_INTERVAL = "interval"    // 監視間隔 ms
     const val KEY_SHOW_AREAS = "showAreas" // 判定領域を表示（調整用）
-    const val KEY_REPAIR = "repair"        // true = 修理モード / false = 採取モード
+    const val KEY_MODE = "mode"            // 作業モード: gather（採取）/ fish（釣り）
+    const val KEY_PAUSED = "paused"        // ガイドの一時停止
+    const val KEY_REPAIR = "repair"        // true = 修理の割り込み中（作業モードは KEY_MODE のまま）
     const val KEY_REPAIR_STEP = "repairStep" // 修理モードの現在の手順（RepairStep の順番）
 
     // 右下のボタン（方位磁石）とバッグのボタンの位置。中心は画面の幅・高さに対する ‰、半径は幅に対する ‰
@@ -22,6 +24,21 @@ object Prefs {
     const val KEY_BAG_Y = "bagY"
     const val KEY_BAG_R = "bagR"
 
+    // 釣り（アタリ通知）: 監視する色・許容範囲（RGB 距離）・しきい値（% ×10）・監視領域（画面に対する %）
+    const val KEY_FISH_COLOR = "fishColor"
+    const val KEY_FISH_TOL = "fishTol"
+    const val KEY_FISH_TH = "fishTh"
+    const val KEY_FISH_L = "fishL"
+    const val KEY_FISH_T = "fishT"
+    const val KEY_FISH_R = "fishR"
+    const val KEY_FISH_B = "fishB"
+    const val KEY_FISH_VIBRATE = "fishVibrate"
+    const val KEY_FISH_SOUND = "fishSound"
+    const val DEFAULT_FISH_COLOR = "#28C8EB"
+
+    const val MODE_GATHER = "gather"
+    const val MODE_FISH = "fish"
+
     const val DEFAULT_TARGET = "止血花"
 
     // 2560x1600（横画面）のスクリーンショットから計測した初期値
@@ -30,6 +47,9 @@ object Prefs {
         KEY_INTERVAL to 500,
         KEY_ACT_X to 940, KEY_ACT_Y to 905, KEY_ACT_R to 30,
         KEY_BAG_X to 845, KEY_BAG_Y to 916, KEY_BAG_R to 36,
+        // アタリ通知と同じ初期値（アタリ時は一致 8.4%、待機中 0%）
+        KEY_FISH_TOL to 50, KEY_FISH_TH to 30,
+        KEY_FISH_L to 89, KEY_FISH_T to 83, KEY_FISH_R to 99, KEY_FISH_B to 98,
     )
 
     fun of(ctx: Context): SharedPreferences =
@@ -51,6 +71,34 @@ object Prefs {
 
     fun setRepairStep(ctx: Context, step: Analyzer.RepairStep) =
         of(ctx).edit().putInt(KEY_REPAIR_STEP, step.ordinal).apply()
+
+    fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_GATHER) ?: MODE_GATHER
+    /** モードを切り替えたら修理の割り込みは終了する */
+    fun setMode(ctx: Context, m: String) =
+        of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0).apply()
+    fun isFish(ctx: Context) = mode(ctx) == MODE_FISH
+
+    fun isPaused(ctx: Context) = bool(ctx, KEY_PAUSED, false)
+    fun setPaused(ctx: Context, v: Boolean) = of(ctx).edit().putBoolean(KEY_PAUSED, v).apply()
+
+    fun fishColorString(ctx: Context) = of(ctx).getString(KEY_FISH_COLOR, DEFAULT_FISH_COLOR) ?: DEFAULT_FISH_COLOR
+    fun fishColor(ctx: Context): Int = parseColor(fishColorString(ctx)) ?: parseColor(DEFAULT_FISH_COLOR)!!
+
+    fun parseColor(raw: String): Int? {
+        var s = raw.trim()
+        if (s.isEmpty()) return null
+        if (!s.startsWith("#")) s = "#$s"
+        if (s.length == 4) s = "#" + s.drop(1).map { "$it$it" }.joinToString("")
+        return try {
+            android.graphics.Color.parseColor(s) or 0xFF000000.toInt()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    fun putInt(ctx: Context, key: String, v: Int) = of(ctx).edit().putInt(key, v).apply()
+    fun putBool(ctx: Context, key: String, v: Boolean) = of(ctx).edit().putBoolean(key, v).apply()
+    fun putString(ctx: Context, key: String, v: String) = of(ctx).edit().putString(key, v).apply()
 
     fun target(ctx: Context) = (of(ctx).getString(KEY_TARGET, DEFAULT_TARGET) ?: "").trim()
 }
