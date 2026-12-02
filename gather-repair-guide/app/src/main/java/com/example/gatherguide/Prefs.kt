@@ -38,6 +38,14 @@ object Prefs {
     const val MODE_OFF = "off"       // ガイドOFF: 画面の読み取りも枠も出さない（起動時はこのモード）
     const val MODE_GATHER = "gather"
     const val MODE_FISH = "fish"
+    const val MODE_QUEST = "quest"
+
+    // クエストモード
+    const val KEY_QUEST_TYPE = "questType"   // gold（ゴールド収集）/ exp・deep は準備中
+    const val QUEST_GOLD = "gold"
+    const val KEY_GOLD_STEP = "goldStep"     // ゴールド収集の現在の手順（GoldStep の順番）
+    const val KEY_GOLD_LOOT_WAIT = "goldLootWait" // ⑩ 戦利品を光らせるまでの秒数
+    const val KEY_GOLD_COIN_MIN = "goldCoinMin"   // ⑪ 新しい任務を選ぶのに必要なコイン数
 
     const val DEFAULT_TARGET = "止血花"
 
@@ -50,6 +58,7 @@ object Prefs {
         // アタリ通知と同じ初期値（アタリ時は一致 8.4%、待機中 0%）
         KEY_FISH_TOL to 50, KEY_FISH_TH to 30,
         KEY_FISH_L to 89, KEY_FISH_T to 83, KEY_FISH_R to 99, KEY_FISH_B to 98,
+        KEY_GOLD_LOOT_WAIT to 10, KEY_GOLD_COIN_MIN to 20,
     )
 
     fun of(ctx: Context): SharedPreferences =
@@ -73,15 +82,23 @@ object Prefs {
         of(ctx).edit().putInt(KEY_REPAIR_STEP, step.ordinal).apply()
 
     fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_OFF) ?: MODE_OFF
-    /** モードを切り替えたら修理の割り込みは終了する */
+    /** モードを切り替えたら修理の割り込みは終了し、クエストは固定の並び順の先頭（ゴールド収集）の①から始める */
     fun setMode(ctx: Context, m: String) =
-        of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0).apply()
+        of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0)
+            .putString(KEY_QUEST_TYPE, QUEST_GOLD).putInt(KEY_GOLD_STEP, 0).apply()
+    fun isQuest(ctx: Context) = mode(ctx) == MODE_QUEST
+
+    fun goldStep(ctx: Context): Analyzer.GoldStep =
+        Analyzer.GoldStep.entries.getOrElse(of(ctx).getInt(KEY_GOLD_STEP, 0)) { Analyzer.GoldStep.G1 }
+    fun setGoldStep(ctx: Context, step: Analyzer.GoldStep) =
+        of(ctx).edit().putInt(KEY_GOLD_STEP, step.ordinal).apply()
     fun isFish(ctx: Context) = mode(ctx) == MODE_FISH
     fun isOff(ctx: Context) = mode(ctx) == MODE_OFF
 
     fun modeName(ctx: Context) = when (mode(ctx)) {
         MODE_FISH -> "釣りモード"
         MODE_GATHER -> "採取モード"
+        MODE_QUEST -> "クエスト：ゴールド収集"
         else -> "ガイドOFF"
     }
 

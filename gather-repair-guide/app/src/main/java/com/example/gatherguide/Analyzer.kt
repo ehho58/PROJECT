@@ -282,6 +282,159 @@ object Analyzer {
         return Result("入場 入場を押す", "", listOf(RectF(cx - w * 0.115f, eb.top - eb.height() * 0.9f, cx + w * 0.115f, eb.bottom + eb.height() * 0.9f)))
     }
 
+    // ================================================================ クエスト：ゴールド収集
+
+    /** ゴールド収集の手順。この順番でしか進まない（⑪で「新しい任務を選択」なら⑥⑦に戻ってくり返す） */
+    enum class GoldStep(val label: String, val action: String, val optional: Boolean = false) {
+        G1("①", "右上のメニューを開く"),
+        G2("②", "成長ガイドを押す"),
+        G3("③", "レベルを押す"),
+        G4("④", "ゴールドを押す"),
+        G5("⑤", "今すぐ移動を押す"),
+        G5_1("⑤-1", "退出を押す", optional = true),
+        G6("⑥", "HARDを押す"),
+        G7("⑦", "入場を押す"),
+        G8("⑧", "方位磁石（狩り場で戦う）"),
+        G9("⑨", "画面を押す"),
+        G10("⑩", "戦利品を確認"),
+        G11("⑪", "コイン数で次を選ぶ");
+
+        val next: GoldStep? get() = entries.getOrNull(ordinal + 1)
+        val prev: GoldStep? get() = entries.getOrNull(ordinal - 1)
+        val nextCandidates: List<GoldStep>
+            get() {
+                val out = ArrayList<GoldStep>()
+                var n = next
+                while (n != null) { out += n; if (!n.optional) break; n = n.next }
+                return out
+            }
+    }
+
+    /** ⑪ の分岐 */
+    enum class GoldChoice { NEW, EXIT }
+
+    class GoldScan(val cands: Map<GoldStep, List<RectF>>, val coins: Int?, val choice: GoldChoice?)
+
+    /**
+     * ゴールド収集で、いまの画面がどの手順に当てはまるかを列挙する（文字認識で判定できるもの）。
+     * ①⑧（方位磁石の画面）は色で判定するので GuideService 側で足す。
+     */
+    fun goldCandidates(text: Text, bmp: Bitmap, coinMin: Int): GoldScan {
+        val lines = linesOf(text)
+        val w = bmp.width.toFloat()
+        val h = bmp.height.toFloat()
+        fun find(k: String) = lines.firstOrNull { it.text.contains(k) }
+        val out = LinkedHashMap<GoldStep, List<RectF>>()
+        var coins: Int? = null
+        var choice: GoldChoice? = null
+
+        // ② ゲームのメニュー →「成長ガイド」（上の電球アイコンも含める）
+        find("成長ガイド")?.takeIf { find("環境設定") != null || find("キャッシュ") != null }?.let { l ->
+            val b = subBox(l, "成長ガイド"); val lh = b.height().toFloat()
+            out[GoldStep.G2] = listOf(RectF(b.left - w * 0.01f, b.top - lh * 2.6f, b.right + w * 0.01f, b.bottom + lh * 0.5f))
+        }
+        // ③ コンテンツガイド → 左のサイドメニューの「レベル」（上の「Lv.」も含める）
+        if (find("コンテンツガイド") != null && find("レベルガイド") == null) {
+            lines.firstOrNull { it.text.contains("レベル") && it.box.centerX() < w * 0.1f }?.let { l ->
+                val b = subBox(l, "レベル"); val lh = b.height().toFloat(); val cx = b.exactCenterX()
+                out[GoldStep.G3] = listOf(RectF(cx - w * 0.045f, b.top - lh * 2.4f, cx + w * 0.045f, b.bottom + lh * 0.5f))
+            }
+        }
+        // ④⑤ レベルガイド:「ゴールド」タブが未選択なら④、選択中（黄色）なら⑤「今すぐ移動」
+        if (find("レベルガイド") != null) {
+            val tab = lines.firstOrNull { it.text.contains("ゴールド") && it.box.centerX() > w * 0.55f && it.box.centerY() in h * 0.3f..h * 0.42f }
+            if (tab != null) {
+                val b = subBox(tab, "ゴールド"); val lh = b.height().toFloat()
+                val tabRect = RectF(b.left - lh * 2.2f, b.top - lh * 0.6f, b.right + lh * 0.8f, b.bottom + lh * 0.6f)
+                val selected = ratio(bmp, tabRect) { r, g, bl -> r > 200 && g > 140 && bl < 110 } > 0.25f
+                if (!selected) out[GoldStep.G4] = listOf(tabRect)
+                else {
+                    val go = lines.filter { it.text.contains("今すぐ移動") }.minByOrNull { it.box.top }
+                    if (go != null) {
+                        val gb = subBox(go, "今すぐ移動"); val cx = gb.exactCenterX()
+                        out[GoldStep.G5] = listOf(RectF(cx - w * 0.066f, gb.top - gb.height() * 0.9f, cx + w * 0.066f, gb.bottom + gb.height() * 0.9f))
+                    }
+                }
+            }
+        }
+        // ⑤-1（条件付き）マイホームから退出 →「退出」
+        exitDialogButton(lines, w, h)?.let { out[GoldStep.G5_1] = listOf(it) }
+        // ⑥⑦ 狩り場の画面（上部に NORMAL / HARD、右下に「入場」）
+        val hard = lines.firstOrNull { it.text.contains("HARD") && it.box.centerY() < h * 0.2f }
+        val enter = lines.filter { it.text.endsWith("入場") && it.box.centerX() > w * 0.7f && it.box.centerY() > h * 0.85f }.maxByOrNull { it.box.centerY() }
+        if (find("入場しますか") != null) {
+            // 入場の確認ダイアログが出た場合も⑦として緑の「入場」を光らせる
+            val btn = lines.filter { it.text.endsWith("入場") && !it.text.contains("しますか") && it.box.centerY() > h * 0.8f && it.box.centerX() < w * 0.7f }.maxByOrNull { it.box.centerY() }
+            out[GoldStep.G7] = listOf(btn?.let { val b = subBox(it, "入場"); val cx = b.exactCenterX()
+                RectF(cx - w * 0.088f, b.top - b.height() * 0.9f, cx + w * 0.088f, b.bottom + b.height() * 0.9f) }
+                ?: RectF(w * 0.503f, h * 0.838f, w * 0.673f, h * 0.918f))
+        } else if (hard != null && enter != null) {
+            val hb = subBox(hard, "HARD"); val lh = hb.height().toFloat()
+            val hardRect = RectF(hb.left - lh * 0.6f, hb.top - lh * 0.4f, hb.right + lh * 0.9f, hb.bottom + lh * 0.4f)
+            val hardSelected = ratio(bmp, RectF(hb)) { r, g, bl -> r > 190 && g > 130 && bl < 110 } > 0.05f
+            if (!hardSelected) out[GoldStep.G6] = listOf(hardRect)
+            else {
+                val eb = subBox(enter, "入場"); val cx = eb.exactCenterX()
+                out[GoldStep.G7] = listOf(RectF(cx - w * 0.115f, eb.top - eb.height() * 0.9f, cx + w * 0.115f, eb.bottom + eb.height() * 0.9f))
+            }
+        }
+        // ⑨ 狩り場クリア →「画面を押してください」
+        find("画面を押して")?.let { l -> out[GoldStep.G9] = listOf(pad(subBox(l, l.text.substring(l.text.indexOf("画面を押して"))), l.box.height() * 0.6f)) }
+        // ⑩⑪ 発見した戦利品
+        val stay = find("滞在する") ?: find("新しい任務")
+        if (stay == null) {
+            find("発見した戦利品")?.let { l -> out[GoldStep.G10] = listOf(pad(subBox(l, "発見した戦利品"), l.box.height() * 0.6f)) }
+        } else {
+            coins = readCoins(lines, w, h)
+            if (coins != null && coins >= coinMin) {
+                val nw = find("新しい任務")
+                if (nw != null) {
+                    val b = subBox(nw, nw.text.substring(nw.text.indexOf("新しい任務")))
+                    out[GoldStep.G11] = listOf(RectF(b.left - w * 0.02f, b.top - b.height() * 1.1f, b.right + w * 0.02f, b.bottom + b.height() * 1.1f))
+                    choice = GoldChoice.NEW
+                }
+            } else if (coins == null) {
+                // コイン数を読み取れないときは⑪として待つ（枠は出さない）
+                out[GoldStep.G11] = emptyList()
+            } else {
+                val ex = lines.filter { it.text == "退出" && it.box.centerY() > h * 0.8f }.minByOrNull { it.box.centerX() }
+                if (ex != null) {
+                    val cx = ex.box.exactCenterX()
+                    out[GoldStep.G11] = listOf(RectF(cx - w * 0.06f, ex.box.top - ex.box.height() * 0.9f, cx + w * 0.06f, ex.box.bottom + ex.box.height() * 0.9f))
+                    choice = GoldChoice.EXIT
+                }
+            }
+        }
+        return GoldScan(out, coins, choice)
+    }
+
+    /** 右上のコイン数（銀色のコインの横の数字＝右上でいちばん右にある数字）を読む */
+    private fun readCoins(lines: List<Line>, w: Float, h: Float): Int? {
+        val top = lines.filter { it.box.centerY() < h * 0.09f && it.box.right > w * 0.75f }.maxByOrNull { it.box.right } ?: return null
+        val nums = Regex("[0-9][0-9,]*").findAll(top.text).map { it.value.replace(",", "") }.toList()
+        return nums.lastOrNull()?.toIntOrNull()
+    }
+
+    /** マイホームから退出のダイアログの「退出」ボタン */
+    private fun exitDialogButton(lines: List<Line>, w: Float, h: Float): RectF? {
+        if (lines.none { it.text.contains("マイホームから退出") || it.text.contains("外に出ますか") }) return null
+        val btn = lines.filter { it.text == "退出" && it.box.centerY() > h * 0.7f }.maxByOrNull { it.box.centerY() }
+        return if (btn != null) {
+            val cx = btn.box.exactCenterX()
+            RectF(cx - w * 0.088f, btn.box.top - btn.box.height() * 0.9f, cx + w * 0.088f, btn.box.bottom + btn.box.height() * 0.9f)
+        } else RectF(w * 0.503f, h * 0.84f, w * 0.673f, h * 0.92f)
+    }
+
+    /** 矩形内で条件に合う画素の割合 */
+    private fun ratio(bmp: Bitmap, rect: RectF, pred: (Int, Int, Int) -> Boolean): Float {
+        val r = Rect(rect.left.toInt(), rect.top.toInt(), rect.right.toInt(), rect.bottom.toInt())
+        if (!r.intersect(0, 0, bmp.width, bmp.height) || r.isEmpty) return 0f
+        val px = IntArray(r.width() * r.height())
+        bmp.getPixels(px, 0, r.width(), r.left, r.top, r.width(), r.height())
+        val n = px.count { pred(Color.red(it), Color.green(it), Color.blue(it)) }
+        return n.toFloat() / px.size
+    }
+
     /** ⑨⑫ の「真ん中あたり」 */
     private fun center(w: Float, h: Float) = RectF(w * 0.38f, h * 0.35f, w * 0.62f, h * 0.72f)
 

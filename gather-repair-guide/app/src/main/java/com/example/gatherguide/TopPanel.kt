@@ -114,6 +114,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
     private fun modeColor() = when {
         Prefs.isRepair(ctx) -> Color.argb(225, 230, 110, 20)
         Prefs.isFish(ctx) -> Color.argb(225, 40, 120, 220)
+        Prefs.isQuest(ctx) -> Color.argb(225, 130, 80, 210)
         Prefs.isOff(ctx) -> Color.argb(225, 100, 104, 118)
         else -> Color.argb(225, 30, 150, 90)
     }
@@ -192,8 +193,35 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         item("ガイドOFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         item("採取モード", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         item("釣りモード", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
-        item("クエストモード（準備中）", null, 0)
+        // クエストモード: タップで種類を下に開く（準備中の種類は選べない）
+        picker.addView(TextView(ctx).apply {
+            text = "　 クエストモード  " + if (questExpanded) "▲" else "▼"
+            textSize = 16f; setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setOnClickListener { questExpanded = !questExpanded; buildPicker() }
+        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        if (questExpanded) {
+            fun sub(label: String, enabled: Boolean) {
+                val selected = enabled && cur == Prefs.MODE_QUEST
+                picker.addView(TextView(ctx).apply {
+                    text = (if (selected) "✓ " else "└ ") + label + if (enabled) "" else "（準備中）"
+                    textSize = 15f
+                    setTextColor(if (enabled) Color.WHITE else Color.rgb(140, 145, 160))
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    if (selected) background = rounded(Color.rgb(130, 80, 210), 12)
+                    if (enabled) setOnClickListener {
+                        if (cur != Prefs.MODE_QUEST) Prefs.setMode(ctx, Prefs.MODE_QUEST)
+                        closeAll()
+                    }
+                }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { marginStart = dp(24) })
+            }
+            sub("ゴールド収集", true)
+            sub("経験値収集", false)
+            sub("深部クエスト", false)
+        }
     }
+
+    private var questExpanded = false
 
     // ------------------------------------------------------------------ menu
 
@@ -237,12 +265,45 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         modeBtn("OFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         modeBtn("採取", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         modeBtn("釣り", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
-        modeBtn("クエスト", null, 0)
+        modeBtn("クエスト", Prefs.MODE_QUEST, Color.rgb(130, 80, 210))
         menuBody.addView(modes)
 
         // 3. モード別の設定
         if (Prefs.isOff(ctx)) {
             // ガイドOFF: モード別の設定と修理は表示しない
+        } else if (Prefs.isQuest(ctx)) {
+            section("クエストの種類")
+            val types = LinearLayout(ctx).apply { orientation = HORIZONTAL }
+            fun typeBtn(label: String, enabled: Boolean) {
+                types.addView(TextView(ctx).apply {
+                    text = if (enabled) label else "$label\n準備中"
+                    gravity = Gravity.CENTER
+                    textSize = if (enabled) 14f else 12f
+                    setTextColor(if (enabled) Color.WHITE else Color.rgb(140, 145, 160))
+                    setPadding(0, dp(8), 0, dp(8))
+                    background = rounded(if (enabled) Color.rgb(130, 80, 210) else Color.rgb(60, 64, 80), 10)
+                }, LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
+            }
+            typeBtn("ゴールド収集", true)
+            typeBtn("経験値収集", false)
+            typeBtn("深部クエスト", false)
+            menuBody.addView(types)
+
+            section("ゴールド収集の設定")
+            stepperRow("戦利品を光らせるまで", { "${Prefs.int(ctx, Prefs.KEY_GOLD_LOOT_WAIT)} 秒" }) { d ->
+                Prefs.putInt(ctx, Prefs.KEY_GOLD_LOOT_WAIT, (Prefs.int(ctx, Prefs.KEY_GOLD_LOOT_WAIT) + d).coerceIn(1, 60))
+            }
+            stepperRow("新しい任務に必要なコイン", { "${Prefs.int(ctx, Prefs.KEY_GOLD_COIN_MIN)} 枚" }) { d ->
+                Prefs.putInt(ctx, Prefs.KEY_GOLD_COIN_MIN, (Prefs.int(ctx, Prefs.KEY_GOLD_COIN_MIN) + d).coerceIn(1, 999))
+            }
+            // 読み取りに失敗して進めないとき用に、手順を手動で動かす
+            val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(label("手順"), LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(smallBtn("◀") { Prefs.goldStep(ctx).prev?.let { Prefs.setGoldStep(ctx, it) } })
+            row.addView(smallBtn(Prefs.goldStep(ctx).label, Color.rgb(130, 80, 210)) {})
+            row.addView(smallBtn("▶") { Prefs.goldStep(ctx).next?.let { Prefs.setGoldStep(ctx, it) } })
+            row.addView(smallBtn("①から") { Prefs.setGoldStep(ctx, Analyzer.GoldStep.G1) })
+            menuBody.addView(row, LayoutParams(MATCH_PARENT, dp(52)))
         } else if (Prefs.isFish(ctx)) {
             section("釣りの設定（アタリ通知）")
             textRow("監視する色", Prefs.fishColorString(ctx), InputType.TYPE_CLASS_TEXT, swatch = true) { v ->
@@ -264,8 +325,10 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         }
 
         // 4. 修理
-        if (!Prefs.isOff(ctx)) section("修理（道具が壊れたら自動で割り込み）")
-        if (Prefs.isOff(ctx)) {
+        // ガイドOFF・クエストでは修理は表示しない
+        val noRepair = Prefs.isOff(ctx) || Prefs.isQuest(ctx)
+        if (!noRepair) section("修理（道具が壊れたら自動で割り込み）")
+        if (noRepair) {
             // 表示しない
         } else if (Prefs.isRepair(ctx)) {
             val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }

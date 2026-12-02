@@ -38,6 +38,10 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private var fishLast = false
     private var fishAlertAt = 0L
     private var tone: android.media.ToneGenerator? = null
+
+    // クエスト：ゴールド収集
+    private var goldChoice: Analyzer.GoldChoice? = null
+    private var lootSince = 0L
     /** sticky な手順で、読み取りが途切れたときに出し続ける直前の枠 */
     private var lastRepairRects: List<RectF> = emptyList()
     private var running = false
@@ -69,7 +73,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         when (key) {
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
-            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE -> {
+            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE, Prefs.KEY_GOLD_STEP -> {
                 compassSince = 0
                 lastRepairRects = emptyList()
                 fishLast = false
@@ -243,6 +247,11 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val circles = if (Prefs.bool(this, Prefs.KEY_SHOW_AREAS, false))
             listOf(act to (button == Analyzer.Button.COMPASS), bag to false) else emptyList()
 
+        if (Prefs.isQuest(this)) {
+            questAnalyze(hw, button, act, screen, winLeft, winTop, circles)
+            return
+        }
+
         when (button) {
             Analyzer.Button.MOVING -> {
                 compassSince = 0
@@ -350,6 +359,96 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             return
         }
         show("修理${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
+    }
+
+    /** クエスト：ゴールド収集。①⑧（方位磁石の画面）は色、それ以外は文字認識で判定する */
+    private fun questAnalyze(
+        hw: Bitmap, button: Analyzer.Button, act: RectF, screen: Rect, winLeft: Int, winTop: Int,
+        circles: List<Pair<RectF, Boolean>>,
+    ) {
+        if (button == Analyzer.Button.COMPASS) {
+            val w = screen.width().toFloat(); val h = screen.height().toFloat(); val r = w * 0.028f
+            val menu = RectF(w * 0.8425f - r, h * 0.048f - r, w * 0.8425f + r, h * 0.048f + r)
+            resolveGold(mapOf(Analyzer.GoldStep.G1 to listOf(menu), Analyzer.GoldStep.G8 to listOf(act)), null, null, screen, circles)
+            scheduleNext()
+            return
+        }
+        val full = hw.copy(Bitmap.Config.ARGB_8888, false)
+        recognizer.process(InputImage.fromBitmap(full, 0))
+            .addOnSuccessListener { text ->
+                if (running && Prefs.isQuest(this)) {
+                    val scan = Analyzer.goldCandidates(text, full, Prefs.int(this, Prefs.KEY_GOLD_COIN_MIN))
+                    val cands = scan.cands.mapValues { (_, rs) -> rs.map { RectF(it).apply { offset(winLeft.toFloat(), winTop.toFloat()) } } }
+                    resolveGold(cands, scan.choice, scan.coins, screen, circles)
+                }
+                scheduleNext()
+            }
+            .addOnFailureListener { e ->
+                show("文字認識エラー", e.message ?: "", emptyList(), screen, circles)
+                scheduleNext()
+            }
+    }
+
+    /**
+     * ゴールド収集の手順を順番どおりに進める（修理と同じ考え方）。
+     * ⑪で「新しい任務を選択」を光らせたら、画面が切り替わったあと⑥か⑦に戻ってくり返す。
+     * 「退出」を光らせたら、画面が切り替わったあとクエストモードを終了してガイドOFFにする。
+     */
+    private fun resolveGold(
+        cands: Map<Analyzer.GoldStep, List<RectF>>, choice: Analyzer.GoldChoice?, coins: Int?,
+        screen: Rect, circles: List<Pair<RectF, Boolean>>,
+    ) {
+        val cur = Prefs.goldStep(this)
+        if (cur == Analyzer.GoldStep.G11 && Analyzer.GoldStep.G11 !in cands) {
+            when (goldChoice) {
+                Analyzer.GoldChoice.NEW -> {
+                    val back = listOf(Analyzer.GoldStep.G7, Analyzer.GoldStep.G6).firstOrNull { it in cands }
+                    if (back != null) {
+                        goldChoice = null
+                        Prefs.setGoldStep(this, back)
+                        show("ゴールド${back.label} ${back.action}", "くり返し", cands.getValue(back), screen, circles)
+                        return
+                    }
+                }
+                Analyzer.GoldChoice.EXIT -> {
+                    goldChoice = null
+                    show("ゴールド収集 終了", "コインが足りないためガイドOFFにしました", emptyList(), screen, circles)
+                    Prefs.setMode(this, Prefs.MODE_OFF)
+                    return
+                }
+                null -> {}
+            }
+        }
+        val step = when {
+            cur in cands -> cur
+            else -> cur.nextCandidates.firstOrNull { it in cands }?.also { Prefs.setGoldStep(this, it) }
+        }
+        if (step == null) {
+            val next = cur.next
+            show("ゴールド${cur.label} 待機中", "次は ${next?.label ?: "—"}（${next?.action ?: ""}）の画面を待っています",
+                emptyList(), screen, circles)
+            return
+        }
+        if (step != Analyzer.GoldStep.G10) lootSince = 0L
+        val rects = cands.getValue(step)
+        when (step) {
+            Analyzer.GoldStep.G10 -> {
+                // ⑩ 戦利品の画面が出てから設定秒数待ってから光らせる
+                val now = SystemClock.uptimeMillis()
+                if (lootSince == 0L) lootSince = now
+                val waitMs = Prefs.int(this, Prefs.KEY_GOLD_LOOT_WAIT) * 1000L
+                val left = waitMs - (now - lootSince)
+                if (left > 0) show("ゴールド⑩ 戦利品を確認", "あと %.0f 秒で光らせます".format(left / 1000f), emptyList(), screen, circles)
+                else show("ゴールド⑩ 戦利品を確認", "", rects, screen, circles)
+            }
+            Analyzer.GoldStep.G11 -> {
+                if (choice != null) goldChoice = choice
+                val min = Prefs.int(this, Prefs.KEY_GOLD_COIN_MIN)
+                val what = if (goldChoice == Analyzer.GoldChoice.NEW) "新しい任務を選択" else "退出"
+                show("ゴールド⑪ ${what}を押す", "コイン ${coins ?: "?"}（必要 $min）", rects, screen, circles)
+            }
+            else -> show("ゴールド${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
+        }
     }
 
     /**
