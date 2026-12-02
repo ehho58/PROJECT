@@ -342,7 +342,7 @@ object Analyzer {
         }
         // ④⑤ レベルガイド:「ゴールド」タブが未選択なら④、選択中（黄色）なら⑤「今すぐ移動」
         if (find("レベルガイド") != null) {
-            val tab = lines.firstOrNull { it.text.contains("ゴールド") && it.box.centerX() > w * 0.55f && it.box.centerY() in h * 0.3f..h * 0.42f }
+            val tab = lines.firstOrNull { it.text.contains("ゴールド") && it.box.centerX() > w * 0.55f && it.box.exactCenterY() in h * 0.3f..h * 0.42f }
             if (tab != null) {
                 val b = subBox(tab, "ゴールド"); val lh = b.height().toFloat()
                 val tabRect = RectF(b.left - lh * 2.2f, b.top - lh * 0.6f, b.right + lh * 0.8f, b.bottom + lh * 0.6f)
