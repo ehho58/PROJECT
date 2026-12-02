@@ -99,8 +99,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
 
     fun refreshBar() {
         val repair = Prefs.isRepair(ctx)
-        val fish = Prefs.isFish(ctx)
-        val name = if (fish) "釣りモード" else "採取モード"
+        val name = Prefs.modeName(ctx)
         modePill.text = if (repair) "$name（修理${Prefs.repairStep(ctx).label}）▼" else "$name ▼"
         modePill.background = GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
@@ -115,6 +114,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
     private fun modeColor() = when {
         Prefs.isRepair(ctx) -> Color.argb(225, 230, 110, 20)
         Prefs.isFish(ctx) -> Color.argb(225, 40, 120, 220)
+        Prefs.isOff(ctx) -> Color.argb(225, 100, 104, 118)
         else -> Color.argb(225, 30, 150, 90)
     }
 
@@ -189,6 +189,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
                 }
             }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+        item("ガイドOFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         item("採取モード", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         item("釣りモード", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
         item("クエストモード（準備中）", null, 0)
@@ -199,9 +200,8 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
     private var editing: EditText? = null
 
     private fun nowText(): String {
-        val mode = if (Prefs.isFish(ctx)) "釣りモード" else "採取モード"
-        val paused = if (Prefs.isPaused(ctx)) "【一時停止中】" else ""
-        return "現在：$paused$mode（${Live.step}）" + if (Live.detail.isNotEmpty()) "\n${Live.detail}" else ""
+        if (Prefs.isOff(ctx)) return "現在：ガイドOFF（何もしていません）"
+        return "現在：${Prefs.modeName(ctx)}（${Live.step}）" + if (Live.detail.isNotEmpty()) "\n${Live.detail}" else ""
     }
 
     fun buildMenu() {
@@ -216,7 +216,6 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
             setPadding(0, dp(2), 0, dp(6))
         }
         menuBody.addView(headerNow)
-        switchRow("ガイドを一時停止", Prefs.isPaused(ctx)) { Prefs.setPaused(ctx, it) }
 
         // 2. 作業モード
         section("作業モード")
@@ -235,13 +234,16 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
                 }
             }, LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
         }
+        modeBtn("OFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         modeBtn("採取", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         modeBtn("釣り", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
         modeBtn("クエスト", null, 0)
         menuBody.addView(modes)
 
         // 3. モード別の設定
-        if (Prefs.isFish(ctx)) {
+        if (Prefs.isOff(ctx)) {
+            // ガイドOFF: モード別の設定と修理は表示しない
+        } else if (Prefs.isFish(ctx)) {
             section("釣りの設定（アタリ通知）")
             textRow("監視する色", Prefs.fishColorString(ctx), InputType.TYPE_CLASS_TEXT, swatch = true) { v ->
                 if (Prefs.parseColor(v) != null) { Prefs.putString(ctx, Prefs.KEY_FISH_COLOR, v.trim()); true } else false
@@ -262,8 +264,10 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         }
 
         // 4. 修理
-        section("修理（道具が壊れたら自動で割り込み）")
-        if (Prefs.isRepair(ctx)) {
+        if (!Prefs.isOff(ctx)) section("修理（道具が壊れたら自動で割り込み）")
+        if (Prefs.isOff(ctx)) {
+            // 表示しない
+        } else if (Prefs.isRepair(ctx)) {
             val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(label("修理の手順"), LayoutParams(0, WRAP_CONTENT, 1f))
             row.addView(smallBtn("◀") { Prefs.repairStep(ctx).prev?.let { Prefs.setRepairStep(ctx, it) } })

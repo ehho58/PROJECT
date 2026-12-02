@@ -69,7 +69,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         when (key) {
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
-            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE, Prefs.KEY_PAUSED -> {
+            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE -> {
                 compassSince = 0
                 lastRepairRects = emptyList()
                 fishLast = false
@@ -82,6 +82,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private fun start() {
         if (running) return
         running = true
+        // ガイドをオンにしたときは必ずガイドOFF（何もしない）から始める
+        Prefs.setMode(this, Prefs.MODE_OFF)
         compassSince = 0
         val v = HighlightView(this)
         val lp = WindowManager.LayoutParams(
@@ -173,6 +175,12 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     private fun tick() {
         if (!running || busy) return
+        if (Prefs.isOff(this)) {
+            // ガイドOFF: 画面のキャプチャもしない（電池を使わない）
+            show("ガイドOFF", "モード表示をタップして作業モードを選んでください", emptyList(), Rect())
+            handler.postDelayed(loop, 1000)
+            return
+        }
         if (!getSystemService(PowerManager::class.java).isInteractive) {
             handler.postDelayed(loop, 1000)
             return
@@ -212,11 +220,6 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     }
 
     private fun analyze(hw: Bitmap, screen: Rect, winLeft: Int, winTop: Int) {
-        if (Prefs.isPaused(this)) {
-            show("一時停止中", "メニューから再開できます", emptyList(), screen)
-            scheduleNext()
-            return
-        }
         // 釣りモード（修理の割り込み中でなければ）はアタリの監視だけ行う
         if (Prefs.isFish(this) && !Prefs.isRepair(this)) {
             fishAnalyze(hw, screen, winLeft, winTop)

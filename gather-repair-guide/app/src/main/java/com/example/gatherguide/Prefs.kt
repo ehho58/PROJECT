@@ -11,8 +11,7 @@ object Prefs {
     const val KEY_WAIT = "wait"            // 方位磁石になってから枠を出すまでの秒数
     const val KEY_INTERVAL = "interval"    // 監視間隔 ms
     const val KEY_SHOW_AREAS = "showAreas" // 判定領域を表示（調整用）
-    const val KEY_MODE = "mode"            // 作業モード: gather（採取）/ fish（釣り）
-    const val KEY_PAUSED = "paused"        // ガイドの一時停止
+    const val KEY_MODE = "mode"            // 作業モード: off（ガイドOFF）/ gather（採取）/ fish（釣り）
     const val KEY_REPAIR = "repair"        // true = 修理の割り込み中（作業モードは KEY_MODE のまま）
     const val KEY_REPAIR_STEP = "repairStep" // 修理モードの現在の手順（RepairStep の順番）
 
@@ -36,6 +35,7 @@ object Prefs {
     const val KEY_FISH_SOUND = "fishSound"
     const val DEFAULT_FISH_COLOR = "#28C8EB"
 
+    const val MODE_OFF = "off"       // ガイドOFF: 画面の読み取りも枠も出さない（起動時はこのモード）
     const val MODE_GATHER = "gather"
     const val MODE_FISH = "fish"
 
@@ -72,14 +72,18 @@ object Prefs {
     fun setRepairStep(ctx: Context, step: Analyzer.RepairStep) =
         of(ctx).edit().putInt(KEY_REPAIR_STEP, step.ordinal).apply()
 
-    fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_GATHER) ?: MODE_GATHER
+    fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_OFF) ?: MODE_OFF
     /** モードを切り替えたら修理の割り込みは終了する */
     fun setMode(ctx: Context, m: String) =
         of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0).apply()
     fun isFish(ctx: Context) = mode(ctx) == MODE_FISH
+    fun isOff(ctx: Context) = mode(ctx) == MODE_OFF
 
-    fun isPaused(ctx: Context) = bool(ctx, KEY_PAUSED, false)
-    fun setPaused(ctx: Context, v: Boolean) = of(ctx).edit().putBoolean(KEY_PAUSED, v).apply()
+    fun modeName(ctx: Context) = when (mode(ctx)) {
+        MODE_FISH -> "釣りモード"
+        MODE_GATHER -> "採取モード"
+        else -> "ガイドOFF"
+    }
 
     fun fishColorString(ctx: Context) = of(ctx).getString(KEY_FISH_COLOR, DEFAULT_FISH_COLOR) ?: DEFAULT_FISH_COLOR
     fun fishColor(ctx: Context): Int = parseColor(fishColorString(ctx)) ?: parseColor(DEFAULT_FISH_COLOR)!!
