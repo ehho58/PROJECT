@@ -35,7 +35,7 @@ class MainActivity : Activity() {
 
     private val liveUpdater = object : Runnable {
         override fun run() {
-            val base = if (Prefs.isFish(this@MainActivity)) "釣りモード" else "採取モード"
+            val base = Prefs.modeName(this@MainActivity)
             val mode = if (Prefs.isRepair(this@MainActivity))
                 "$base（修理の割り込み中 手順 ${Prefs.repairStep(this@MainActivity).label}）" else base
             live.text = "モード: $mode\n現在: ${Live.step}" + if (Live.detail.isNotEmpty()) "\n${Live.detail}" else ""
@@ -130,7 +130,8 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             setPadding(0, dp(16), 0, 0)
-            text = "画面上部：モード表示をタップでモードの一覧（採取／釣り）、☰ でメニュー\n" +
+            text = "画面上部：モード表示をタップでモードの一覧（ガイドOFF／採取／釣り）、☰ でメニュー\n" +
+                "ガイドをオンにすると「ガイドOFF」（何もしない）から始まります\n" +
                 "修理は道具が壊れると自動で割り込み、⑬で元のモードに戻ります（メニューから手動でも開始・終了可）\n" +
                 "釣りモード：右下ボタンの色でアタリを検出し、振動・音・赤枠で知らせます（設定はメニューから）\n\n" +
                 "【採取モード】\n" +

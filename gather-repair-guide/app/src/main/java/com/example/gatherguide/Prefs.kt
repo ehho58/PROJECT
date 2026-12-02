@@ -11,8 +11,7 @@ object Prefs {
     const val KEY_WAIT = "wait"            // 方位磁石になってから枠を出すまでの秒数
     const val KEY_INTERVAL = "interval"    // 監視間隔 ms
     const val KEY_SHOW_AREAS = "showAreas" // 判定領域を表示（調整用）
-    const val KEY_MODE = "mode"            // 作業モード: gather（採取）/ fish（釣り）
-    const val KEY_PAUSED = "paused"        // ガイドの一時停止
+    const val KEY_MODE = "mode"            // 作業モード: off（ガイドOFF）/ gather（採取）/ fish（釣り）
     const val KEY_REPAIR = "repair"        // true = 修理の割り込み中（作業モードは KEY_MODE のまま）
     const val KEY_REPAIR_STEP = "repairStep" // 修理モードの現在の手順（RepairStep の順番）
     const val KEY_AUTO_TAP = "autoTap"     // 赤枠が出たら自動でタップする
@@ -41,8 +40,17 @@ object Prefs {
     const val KEY_FISH_SOUND = "fishSound"
     const val DEFAULT_FISH_COLOR = "#28C8EB"
 
+    const val MODE_OFF = "off"       // ガイドOFF: 画面の読み取りも枠も出さない（起動時はこのモード）
     const val MODE_GATHER = "gather"
     const val MODE_FISH = "fish"
+    const val MODE_QUEST = "quest"
+
+    // クエストモード
+    const val KEY_QUEST_TYPE = "questType"   // gold（ゴールド収集）/ exp・deep は準備中
+    const val QUEST_GOLD = "gold"
+    const val KEY_GOLD_STEP = "goldStep"     // ゴールド収集の現在の手順（GoldStep の順番）
+    const val KEY_GOLD_LOOT_WAIT = "goldLootWait" // ⑩ 戦利品を光らせるまでの秒数
+    const val KEY_GOLD_COIN_MIN = "goldCoinMin"   // ⑪ 新しい任務を選ぶのに必要なコイン数
 
     const val DEFAULT_TARGET = "止血花"
 
@@ -59,6 +67,7 @@ object Prefs {
         // アタリ通知と同じ初期値（アタリ時は一致 8.4%、待機中 0%）
         KEY_FISH_TOL to 50, KEY_FISH_TH to 30,
         KEY_FISH_L to 89, KEY_FISH_T to 83, KEY_FISH_R to 99, KEY_FISH_B to 98,
+        KEY_GOLD_LOOT_WAIT to 10, KEY_GOLD_COIN_MIN to 20,
     )
 
     fun of(ctx: Context): SharedPreferences =
@@ -81,14 +90,26 @@ object Prefs {
     fun setRepairStep(ctx: Context, step: Analyzer.RepairStep) =
         of(ctx).edit().putInt(KEY_REPAIR_STEP, step.ordinal).apply()
 
-    fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_GATHER) ?: MODE_GATHER
-    /** モードを切り替えたら修理の割り込みは終了する */
+    fun mode(ctx: Context) = of(ctx).getString(KEY_MODE, MODE_OFF) ?: MODE_OFF
+    /** モードを切り替えたら修理の割り込みは終了し、クエストは固定の並び順の先頭（ゴールド収集）の①から始める */
     fun setMode(ctx: Context, m: String) =
-        of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0).apply()
-    fun isFish(ctx: Context) = mode(ctx) == MODE_FISH
+        of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0)
+            .putString(KEY_QUEST_TYPE, QUEST_GOLD).putInt(KEY_GOLD_STEP, 0).apply()
+    fun isQuest(ctx: Context) = mode(ctx) == MODE_QUEST
 
-    fun isPaused(ctx: Context) = bool(ctx, KEY_PAUSED, false)
-    fun setPaused(ctx: Context, v: Boolean) = of(ctx).edit().putBoolean(KEY_PAUSED, v).apply()
+    fun goldStep(ctx: Context): Analyzer.GoldStep =
+        Analyzer.GoldStep.entries.getOrElse(of(ctx).getInt(KEY_GOLD_STEP, 0)) { Analyzer.GoldStep.G1 }
+    fun setGoldStep(ctx: Context, step: Analyzer.GoldStep) =
+        of(ctx).edit().putInt(KEY_GOLD_STEP, step.ordinal).apply()
+    fun isFish(ctx: Context) = mode(ctx) == MODE_FISH
+    fun isOff(ctx: Context) = mode(ctx) == MODE_OFF
+
+    fun modeName(ctx: Context) = when (mode(ctx)) {
+        MODE_FISH -> "釣りモード"
+        MODE_GATHER -> "採取モード"
+        MODE_QUEST -> "クエスト：ゴールド収集"
+        else -> "ガイドOFF"
+    }
 
     fun fishColorString(ctx: Context) = of(ctx).getString(KEY_FISH_COLOR, DEFAULT_FISH_COLOR) ?: DEFAULT_FISH_COLOR
     fun fishColor(ctx: Context): Int = parseColor(fishColorString(ctx)) ?: parseColor(DEFAULT_FISH_COLOR)!!
