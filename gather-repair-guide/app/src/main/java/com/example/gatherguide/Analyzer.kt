@@ -294,7 +294,8 @@ object Analyzer {
         G5_1("⑤-1", "退出を押す", optional = true),
         G6("⑥", "HARDを押す"),
         G7("⑦", "入場（任務開始）を押す"),
-        G8("⑧", "方位磁石（狩り場で戦う）"),
+        // 狩り場の中で「任務開始」した2周目以降は、方位磁石の画面を通らずに戦闘に入ることがあるため条件付き
+        G8("⑧", "方位磁石（狩り場で戦う）", optional = true),
         G9("⑨", "画面を押す"),
         G10("⑩", "戦利品を確認"),
         G11("⑪", "コイン数で次を選ぶ");
@@ -398,10 +399,11 @@ object Analyzer {
                 // コイン数を読み取れないときは⑪として待つ（枠は出さない）
                 out[GoldStep.G11] = emptyList()
             } else {
-                val ex = lines.filter { it.text == "退出" && it.box.centerY() > h * 0.8f }.minByOrNull { it.box.centerX() }
+                // 下部の3つのボタンが1行にまとめて読まれることがあるので、行の中の「退出」の部分だけを使う
+                val ex = lines.filter { it.text.contains("退出") && it.box.centerY() > h * 0.8f }.minByOrNull { it.box.centerX() }
                 if (ex != null) {
-                    val cx = ex.box.exactCenterX()
-                    out[GoldStep.G11] = listOf(RectF(cx - w * 0.06f, ex.box.top - ex.box.height() * 0.9f, cx + w * 0.06f, ex.box.bottom + ex.box.height() * 0.9f))
+                    val b = subBox(ex, "退出"); val cx = b.exactCenterX()
+                    out[GoldStep.G11] = listOf(RectF(cx - w * 0.06f, b.top - b.height() * 0.9f, cx + w * 0.06f, b.bottom + b.height() * 0.9f))
                     choice = GoldChoice.EXIT
                 }
             }
@@ -411,9 +413,33 @@ object Analyzer {
 
     /** 右上のコイン数（銀色のコインの横の数字＝右上でいちばん右にある数字）を読む */
     private fun readCoins(lines: List<Line>, w: Float, h: Float): Int? {
-        val top = lines.filter { it.box.centerY() < h * 0.09f && it.box.right > w * 0.75f }.maxByOrNull { it.box.right } ?: return null
-        val nums = Regex("[0-9][0-9,]*").findAll(top.text).map { it.value.replace(",", "") }.toList()
-        return nums.lastOrNull()?.toIntOrNull()
+        val top = lines.filter { it.box.centerY() < h * 0.09f && it.box.right > w * 0.75f }
+        if (top.isEmpty()) return null
+        // 「2,771,256（金貨）」と「2（銀貨）」が 1 つの数字として読まれることがあるため、
+        // 1 文字ずつの位置を見て、間のコインのアイコン分の隙間で区切り、いちばん右のかたまりを銀貨の数とする
+        val syms = top.flatMap { l -> l.raw.elements.flatMap { it.symbols } }
+            .filter { it.boundingBox != null && it.text.isNotBlank() }
+            .sortedBy { it.boundingBox!!.left }
+        if (syms.isNotEmpty()) {
+            val groups = ArrayList<StringBuilder>()
+            var prevRight = Int.MIN_VALUE
+            for (sy in syms) {
+                val b = sy.boundingBox!!
+                val ch = sy.text
+                val isNum = ch.all { it.isDigit() || it == ',' }
+                if (!isNum) { prevRight = Int.MIN_VALUE; continue }
+                if (groups.isEmpty() || prevRight == Int.MIN_VALUE || b.left - prevRight > b.height() * 0.8f) groups += StringBuilder()
+                groups.last().append(ch)
+                prevRight = b.right
+            }
+            groups.lastOrNull()?.toString()?.replace(",", "")?.toIntOrNull()?.let { return it }
+        }
+        // 1 文字ずつの位置が取れないときは、桁区切りの規則で切り分ける（「2,771,2562」→ 最後の 3 桁より後ろが銀貨）
+        val text = top.sortedBy { it.box.left }.joinToString(" ") { it.text }
+        val last = Regex("[0-9][0-9,]*").findAll(text).map { it.value }.lastOrNull() ?: return null
+        val parts = last.split(",")
+        if (parts.size >= 2 && parts.last().length > 3) return parts.last().substring(3).toIntOrNull()
+        return last.replace(",", "").toIntOrNull()
     }
 
     /** マイホームから退出のダイアログの「退出」ボタン */
