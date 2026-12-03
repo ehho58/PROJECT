@@ -293,7 +293,7 @@ object Analyzer {
         G5("⑤", "今すぐ移動を押す"),
         G5_1("⑤-1", "退出を押す", optional = true),
         G6("⑥", "HARDを押す"),
-        G7("⑦", "入場を押す"),
+        G7("⑦", "入場（任務開始）を押す"),
         G8("⑧", "方位磁石（狩り場で戦う）"),
         G9("⑨", "画面を押す"),
         G10("⑩", "戦利品を確認"),
@@ -361,7 +361,8 @@ object Analyzer {
         exitDialogButton(lines, w, h)?.let { out[GoldStep.G5_1] = listOf(it) }
         // ⑥⑦ 狩り場の画面（上部に NORMAL / HARD、右下に「入場」）
         val hard = lines.firstOrNull { it.text.contains("HARD") && it.box.centerY() < h * 0.2f }
-        val enter = lines.filter { it.text.endsWith("入場") && it.box.centerX() > w * 0.7f && it.box.centerY() > h * 0.85f }.maxByOrNull { it.box.centerY() }
+        // 右下のボタン: 狩り場の外からは「入場」、狩り場の中で新しい任務を選んだあとは「任務開始」
+        val enter = lines.filter { (it.text.endsWith("入場") || it.text.contains("任務開始")) && it.box.centerX() > w * 0.7f && it.box.centerY() > h * 0.85f }.maxByOrNull { it.box.centerY() }
         if (find("入場しますか") != null) {
             // 入場の確認ダイアログが出た場合も⑦として緑の「入場」を光らせる
             val btn = lines.filter { it.text.endsWith("入場") && !it.text.contains("しますか") && it.box.centerY() > h * 0.8f && it.box.centerX() < w * 0.7f }.maxByOrNull { it.box.centerY() }
@@ -374,7 +375,7 @@ object Analyzer {
             val hardSelected = ratio(bmp, RectF(hb)) { r, g, bl -> r > 190 && g > 130 && bl < 110 } > 0.05f
             if (!hardSelected) out[GoldStep.G6] = listOf(hardRect)
             else {
-                val eb = subBox(enter, "入場"); val cx = eb.exactCenterX()
+                val eb = subBox(enter, if (enter.text.contains("任務開始")) "任務開始" else "入場"); val cx = eb.exactCenterX()
                 out[GoldStep.G7] = listOf(RectF(cx - w * 0.115f, eb.top - eb.height() * 0.9f, cx + w * 0.115f, eb.bottom + eb.height() * 0.9f))
             }
         }
