@@ -480,8 +480,15 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val th = Prefs.int(this, Prefs.KEY_FISH_TH) / 10f
         val detected = ratio >= th
         val circles = if (Prefs.bool(this, Prefs.KEY_SHOW_AREAS, false)) listOf(region to detected) else emptyList()
-        show(if (detected) "釣り アタリ！" else "釣り 監視中", "一致 %.1f%%（しきい値 %.1f%%）".format(ratio, th),
-            if (detected) listOf(region) else emptyList(), screen, circles)
+        // 釣りの最中にキャラクターが後退して、右下が釣りざおではなく方位磁石に変わったときは黄色の枠で知らせる
+        val act = circle(screen, Prefs.KEY_ACT_X, Prefs.KEY_ACT_Y, Prefs.KEY_ACT_R)
+        val compass = !detected && classifyAt(hw, act, winLeft, winTop) == Analyzer.Button.COMPASS
+        val detail = "一致 %.1f%%（しきい値 %.1f%%）".format(ratio, th)
+        when {
+            detected -> show("釣り アタリ！", detail, listOf(region), screen, circles)
+            compass -> show("釣り 方位磁石に戻った", "釣りざおのマークが出ていません", emptyList(), screen, circles, yellow = listOf(act))
+            else -> show("釣り 監視中", detail, emptyList(), screen, circles)
+        }
 
         val now = SystemClock.uptimeMillis()
         if (detected && !fishLast && now - fishAlertAt > 1000) {
@@ -543,9 +550,21 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private fun show(
         step: String, detail: String, rects: List<RectF>, screen: Rect,
         circles: List<Pair<RectF, Boolean>> = emptyList(),
+        yellow: List<RectF> = emptyList(),
     ) {
         Live.step = step
         Live.detail = detail
-        view?.show(rects, circles)
+        view?.show(rects, circles, yellow)
+    }
+
+    /** 画面座標の円（右下のボタンなど）の状態を色で判定する */
+    private fun classifyAt(hw: Bitmap, rect: RectF, winLeft: Int, winTop: Int): Analyzer.Button {
+        val local = Rect(rect.left.toInt() - winLeft, rect.top.toInt() - winTop, rect.right.toInt() - winLeft, rect.bottom.toInt() - winTop)
+        if (!local.intersect(0, 0, hw.width, hw.height) || local.isEmpty) return Analyzer.Button.OTHER
+        val crop = Bitmap.createBitmap(hw, local.left, local.top, local.width(), local.height())
+        val sw = if (crop.config == Bitmap.Config.HARDWARE) crop.copy(Bitmap.Config.ARGB_8888, false) else crop
+        val px = IntArray(sw.width * sw.height)
+        sw.getPixels(px, 0, sw.width, 0, 0, sw.width, sw.height)
+        return Analyzer.classifyButton(px, sw.width, sw.height)
     }
 }
