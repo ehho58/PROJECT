@@ -218,6 +218,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
             sub("ゴールド収集", true)
             sub("経験値収集", false)
             sub("深部クエスト", false)
+            sub("アルバイト", false)
         }
     }
 
@@ -287,6 +288,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
             typeBtn("ゴールド収集", true)
             typeBtn("経験値収集", false)
             typeBtn("深部クエスト", false)
+            typeBtn("アルバイト", false)
             menuBody.addView(types)
 
             section("ゴールド収集の設定")
