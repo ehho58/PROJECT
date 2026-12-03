@@ -19,6 +19,7 @@ object Prefs {
     const val KEY_TAP_JITTER = "tapJitter" // 待ち時間に足すランダムなずれの上限 ms
     const val KEY_FISH_TAP_WAIT = "fishTapWait"     // 釣り: アタリからタップまでの最低待ち時間 ms
     const val KEY_FISH_TAP_JITTER = "fishTapJitter" // 釣り: 待ち時間に足すランダムなずれの上限 ms
+    const val KEY_FWD_HOLD = "fwdHold"     // 釣り: 黄色の枠のとき画面中央を上にずらして押し続ける時間 ms
 
     // 右下のボタン（方位磁石）とバッグのボタンの位置。中心は画面の幅・高さに対する ‰、半径は幅に対する ‰
     const val KEY_ACT_X = "actX"
@@ -62,6 +63,7 @@ object Prefs {
         KEY_TAP_JITTER to 3000,
         KEY_FISH_TAP_WAIT to 0,     // 釣りは素早く: 既定は 0〜1 秒のあいだでタップ
         KEY_FISH_TAP_JITTER to 1000,
+        KEY_FWD_HOLD to 1000,
         KEY_ACT_X to 940, KEY_ACT_Y to 905, KEY_ACT_R to 30,
         KEY_BAG_X to 845, KEY_BAG_Y to 916, KEY_BAG_R to 36,
         // アタリ通知と同じ初期値（アタリ時は一致 8.4%、待機中 0%）

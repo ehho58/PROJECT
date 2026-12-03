@@ -11,6 +11,14 @@ import android.view.View
 class HighlightView(context: Context) : View(context) {
 
     private var targets: List<RectF> = emptyList()
+    /** 黄色の枠（注意を促す表示。例: 釣りで方位磁石に戻ったとき） */
+    private var yellowTargets: List<RectF> = emptyList()
+    private val yellow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 10f
+        color = Color.rgb(255, 215, 0)
+    }
+    private val yellowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 255, 215, 0) }
     private var debugCircles: List<Pair<RectF, Boolean>> = emptyList()
     private var blinkOn = true
     private val loc = IntArray(2)
@@ -44,8 +52,9 @@ class HighlightView(context: Context) : View(context) {
         super.onDetachedFromWindow()
     }
 
-    fun show(rects: List<RectF>, circles: List<Pair<RectF, Boolean>>) {
+    fun show(rects: List<RectF>, circles: List<Pair<RectF, Boolean>>, yellowRects: List<RectF> = emptyList()) {
         targets = rects
+        yellowTargets = yellowRects
         debugCircles = circles
         invalidate()
     }
@@ -62,6 +71,10 @@ class HighlightView(context: Context) : View(context) {
             for (r in targets) {
                 canvas.drawRoundRect(r, 20f, 20f, redFill)
                 canvas.drawRoundRect(r, 20f, 20f, red)
+            }
+            for (r in yellowTargets) {
+                canvas.drawRoundRect(r, 20f, 20f, yellowFill)
+                canvas.drawRoundRect(r, 20f, 20f, yellow)
             }
         }
         canvas.restore()

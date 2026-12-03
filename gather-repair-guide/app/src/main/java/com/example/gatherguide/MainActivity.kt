@@ -118,6 +118,7 @@ class MainActivity : Activity() {
         slider(root, Prefs.KEY_TAP_JITTER, 0, 3000) { "ランダムなずれ: 0〜${it}ms（毎回この範囲でずらす）" }
         slider(root, Prefs.KEY_FISH_TAP_WAIT, 0, 1000) { "釣り: アタリからタップまでの待ち時間: ${it}ms" }
         slider(root, Prefs.KEY_FISH_TAP_JITTER, 0, 1000) { "釣り: ランダムなずれ: 0〜${it}ms" }
+        slider(root, Prefs.KEY_FWD_HOLD, 300, 3000) { "釣り: 黄色の枠のとき前に進む時間（画面中央を上に押し続ける）: ${it}ms" }
 
         root.addView(label("ボタンの位置（通常は変更不要。ずれている場合のみ調整）"))
         check(root, Prefs.KEY_SHOW_AREAS, "判定位置を表示する（方位磁石を検出すると緑になる）", false)

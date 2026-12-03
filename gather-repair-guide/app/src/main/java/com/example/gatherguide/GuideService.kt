@@ -83,6 +83,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
                 lastRepairRects = emptyList()
                 fishLast = false
                 cancelTap() // モードや手順が変わったら予約中の自動タップは取り消す
+                cancelForward()
                 view?.show(emptyList(), emptyList())
                 panel?.refreshBar()
             }
@@ -117,7 +118,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val p = TopPanel(android.view.ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault), object : TopPanel.Host {
             override fun onOpenChanged(open: Boolean) {
                 menuOpen = open
-                if (open) cancelTap()
+                if (open) { cancelTap(); cancelForward() }
                 view?.visibility = if (open) android.view.View.INVISIBLE else android.view.View.VISIBLE
             }
             override fun setFocusable(focusable: Boolean) {
@@ -161,6 +162,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         running = false
         handler.removeCallbacks(loop)
         cancelTap()
+        cancelForward()
         view?.let { windowManager?.removeViewImmediate(it) }
         view = null
         panel?.let { windowManager?.removeViewImmediate(it) }
@@ -488,8 +490,15 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val th = Prefs.int(this, Prefs.KEY_FISH_TH) / 10f
         val detected = ratio >= th
         val circles = if (Prefs.bool(this, Prefs.KEY_SHOW_AREAS, false)) listOf(region to detected) else emptyList()
-        show(if (detected) "釣り アタリ！" else "釣り 監視中", "一致 %.1f%%（しきい値 %.1f%%）".format(ratio, th),
-            if (detected) listOf(region) else emptyList(), screen, circles)
+        // 釣りの最中にキャラクターが後退して、右下が釣りざおではなく方位磁石に変わったときは黄色の枠で知らせる
+        val act = circle(screen, Prefs.KEY_ACT_X, Prefs.KEY_ACT_Y, Prefs.KEY_ACT_R)
+        val compass = !detected && classifyAt(hw, act, winLeft, winTop) == Analyzer.Button.COMPASS
+        val detail = "一致 %.1f%%（しきい値 %.1f%%）".format(ratio, th)
+        when {
+            detected -> show("釣り アタリ！", detail, listOf(region), screen, circles)
+            compass -> show("釣り 方位磁石に戻った", "釣りざおのマークが出ていません", emptyList(), screen, circles, yellow = listOf(act))
+            else -> show("釣り 監視中", detail, emptyList(), screen, circles)
+        }
 
         val now = SystemClock.uptimeMillis()
         if (detected && !fishLast && now - fishAlertAt > 1000) {
@@ -551,11 +560,13 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private fun show(
         step: String, detail: String, rects: List<RectF>, screen: Rect,
         circles: List<Pair<RectF, Boolean>> = emptyList(),
+        yellow: List<RectF> = emptyList(),
     ) {
         Live.step = step
         Live.detail = detail
-        view?.show(rects, circles)
+        view?.show(rects, circles, yellow)
         updateAutoTap(step, rects)
+        updateForward(yellow)
     }
 
     // ---------------------------------------------------------------- auto tap
@@ -608,5 +619,69 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         // 同じ赤枠が出たままなら（タップが効かなかったら）、また待ち時間をおいて押し直す。
         // 釣りはアタリ 1 回につき 1 回だけ（押し直すと釣り上げ後の操作を邪魔するため）
         if (!isFishTap()) scheduleTap()
+    }
+
+    // ---------------------------------------------------------------- forward (yellow frame)
+
+    private var fwdPending = false
+    private val fwdRunnable = Runnable { fireForward() }
+
+    /**
+     * 釣りで黄色の枠（方位磁石に戻った）が出たら、待ち時間のあとに画面中央を押したまま
+     * 上へ少しずらして 1 秒保持する（移動スティックを前に倒す＝W キーの代わり）。
+     * 黄色の枠が出たままなら、また待ってからやり直す。
+     */
+    private fun updateForward(yellow: List<RectF>) {
+        if (!running || menuOpen || yellow.isEmpty() || !Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) {
+            cancelForward()
+            return
+        }
+        if (!fwdPending) {
+            fwdPending = true
+            scheduleForward(0)
+        }
+    }
+
+    private fun scheduleForward(extra: Long) {
+        handler.removeCallbacks(fwdRunnable)
+        val jitter = Prefs.int(this, Prefs.KEY_TAP_JITTER)
+        val delay = Prefs.int(this, Prefs.KEY_TAP_WAIT) + if (jitter > 0) Random.nextInt(jitter + 1) else 0
+        handler.postDelayed(fwdRunnable, extra + delay)
+    }
+
+    private fun cancelForward() {
+        handler.removeCallbacks(fwdRunnable)
+        fwdPending = false
+    }
+
+    private fun fireForward() {
+        if (!running || menuOpen) return
+        val b = windowManager?.maximumWindowMetrics?.bounds ?: return
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
+        val ty = cy - b.height() * 0.08f // 上へ画面の高さの 8% ずらす
+        val holdMs = Prefs.int(this, Prefs.KEY_FWD_HOLD).toLong()
+        // ① 中央を押して上へずらす（指は離さない）→ ② その位置で holdMs 保持してから離す
+        val move = GestureDescription.StrokeDescription(Path().apply { moveTo(cx, cy); lineTo(cx, ty) }, 0, 150, true)
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(move).build(), object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                val hold = move.continueStroke(Path().apply { moveTo(cx, ty) }, 0, holdMs, false)
+                dispatchGesture(GestureDescription.Builder().addStroke(hold).build(), null, null)
+            }
+        }, null)
+        if (!ok) Live.detail = "前進の操作ができません（ユーザー補助を一度オフ→オンにしてください）"
+        // 操作が終わったあと、黄色の枠が出たままなら、また待ち時間をおいてやり直す
+        scheduleForward(150 + holdMs)
+    }
+
+    /** 画面座標の円（右下のボタンなど）の状態を色で判定する */
+    private fun classifyAt(hw: Bitmap, rect: RectF, winLeft: Int, winTop: Int): Analyzer.Button {
+        val local = Rect(rect.left.toInt() - winLeft, rect.top.toInt() - winTop, rect.right.toInt() - winLeft, rect.bottom.toInt() - winTop)
+        if (!local.intersect(0, 0, hw.width, hw.height) || local.isEmpty) return Analyzer.Button.OTHER
+        val crop = Bitmap.createBitmap(hw, local.left, local.top, local.width(), local.height())
+        val sw = if (crop.config == Bitmap.Config.HARDWARE) crop.copy(Bitmap.Config.ARGB_8888, false) else crop
+        val px = IntArray(sw.width * sw.height)
+        sw.getPixels(px, 0, sw.width, 0, 0, sw.width, sw.height)
+        return Analyzer.classifyButton(px, sw.width, sw.height)
     }
 }
