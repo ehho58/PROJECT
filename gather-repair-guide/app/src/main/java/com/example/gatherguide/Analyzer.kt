@@ -287,7 +287,8 @@ object Analyzer {
     /** ゴールド収集の手順。この順番でしか進まない（⑪で「新しい任務を選択」なら⑥⑦に戻ってくり返す） */
     enum class GoldStep(val label: String, val action: String, val optional: Boolean = false) {
         G1("①", "右上のメニューを開く"),
-        G2("②", "成長ガイドを押す"),
+        // すばやく押すと②の画面を確認する前に切り替わることがあるため条件付き
+        G2("②", "成長ガイドを押す", optional = true),
         G3("③", "レベルを押す"),
         G4("④", "ゴールドを押す"),
         G5("⑤", "今すぐ移動を押す"),
@@ -335,11 +336,17 @@ object Analyzer {
             out[GoldStep.G2] = listOf(RectF(b.left - w * 0.01f, b.top - lh * 2.6f, b.right + w * 0.01f, b.bottom + lh * 0.5f))
         }
         // ③ コンテンツガイド → 左のサイドメニューの「レベル」（上の「Lv.」も含める）
-        if (find("コンテンツガイド") != null && find("レベルガイド") == null) {
-            lines.firstOrNull { it.text.contains("レベル") && it.box.centerX() < w * 0.1f }?.let { l ->
-                val b = subBox(l, "レベル"); val lh = b.height().toFloat(); val cx = b.exactCenterX()
-                out[GoldStep.G3] = listOf(RectF(cx - w * 0.045f, b.top - lh * 2.4f, cx + w * 0.045f, b.bottom + lh * 0.5f))
-            }
+        //   サイドメニューの文字は暗い背景に灰色で読み取りにくいので、見出しかサイドメニューのどれかが読めれば③の画面とし、
+        //   「レベル」が読めなければ決まった位置（左端、縦 39% 付近）に枠を出す
+        val sideMenu = lines.any { l -> l.box.centerX() < w * 0.1f && listOf("戦闘力", "生活力", "魅力", "コンテンツ").any { l.text.contains(it) } }
+        if ((find("コンテンツガイド") != null || sideMenu) && find("レベルガイド") == null) {
+            val lv = lines.firstOrNull { it.text.contains("レベル") && it.box.centerX() < w * 0.1f }
+            out[GoldStep.G3] = listOf(
+                if (lv != null) {
+                    val b = subBox(lv, "レベル"); val lh = b.height().toFloat(); val cx = b.exactCenterX()
+                    RectF(cx - w * 0.045f, b.top - lh * 2.4f, cx + w * 0.045f, b.bottom + lh * 0.5f)
+                } else RectF(w * 0.008f, h * 0.345f, w * 0.092f, h * 0.44f)
+            )
         }
         // ④⑤ レベルガイド:「ゴールド」タブが未選択なら④、選択中（黄色）なら⑤「今すぐ移動」
         if (find("レベルガイド") != null) {

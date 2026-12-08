@@ -47,7 +47,7 @@ object Prefs {
     const val MODE_QUEST = "quest"
 
     // クエストモード
-    const val KEY_QUEST_TYPE = "questType"   // gold（ゴールド収集）/ exp・deep は準備中
+    const val KEY_QUEST_TYPE = "questType"   // gold（ゴールド収集）/ exp・deep・アルバイトは準備中
     const val QUEST_GOLD = "gold"
     const val KEY_GOLD_STEP = "goldStep"     // ゴールド収集の現在の手順（GoldStep の順番）
     const val KEY_GOLD_LOOT_WAIT = "goldLootWait" // ⑩ 戦利品を光らせるまでの秒数
