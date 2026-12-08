@@ -12,7 +12,8 @@ final class Audio {
     private final SoundPool pool;
     private final int[] paddle = new int[3];
     private final int[] bump = new int[2];
-    private final int lava, checkpoint, clear, respawn, click, river;
+    private final int lava, checkpoint, clear, respawn, click;
+    private int river = -1;
     private int riverStream;
     private MediaPlayer bgm;
     private String bgmName;
@@ -29,6 +30,9 @@ final class Audio {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .build();
+        pool.setOnLoadCompleteListener((p, id, status) -> {
+            if (id == river && status == 0 && riverStream == 0) riverStream = p.play(id, 0.25f, 0.25f, 0, -1, 1f);
+        });
         paddle[0] = load("sfx_paddle1.ogg");
         paddle[1] = load("sfx_paddle2.ogg");
         paddle[2] = load("sfx_paddle3.ogg");
@@ -40,9 +44,6 @@ final class Audio {
         respawn = load("sfx_respawn.ogg");
         click = load("sfx_click.ogg");
         river = load("sfx_river_loop.ogg");
-        pool.setOnLoadCompleteListener((p, id, status) -> {
-            if (id == river && status == 0 && riverStream == 0) riverStream = p.play(river, 0.25f, 0.25f, 0, -1, 1f);
-        });
     }
 
     private int load(String name) {
