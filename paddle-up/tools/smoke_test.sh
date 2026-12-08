@@ -13,7 +13,7 @@ adb shell uiautomator dump /sdcard/ui.xml >/dev/null
 adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null
 B=$(grep -o 'text="スタート"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$OUT/ui.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]')
 echo "start bounds: $B"
-read X1 Y1 X2 Y2 <<<"$(echo "$B" | tr -d '[]' | tr ',' ' ' | sed 's/\]\[/ /')"
+
 X1=$(echo "$B" | sed -E 's/\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]/\1/'); Y1=$(echo "$B" | sed -E 's/\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]/\2/')
 X2=$(echo "$B" | sed -E 's/\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]/\3/'); Y2=$(echo "$B" | sed -E 's/\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]/\4/')
 adb shell input tap $(( (X1 + X2) / 2 )) $(( (Y1 + Y2) / 2 ))
@@ -36,3 +36,24 @@ grep -E "FATAL EXCEPTION|AndroidRuntime: |com.upstream.paddlers.*(Exception|Erro
 pidof_out=$(adb shell pidof com.upstream.paddlers)
 echo "pid after test: '$pidof_out'" | tee "$OUT/alive.txt"
 cat "$OUT/crashes.txt"
+# Print downscaled screenshots as base64 so they can be read from the job log.
+for f in "$OUT"/*.png; do
+  python3 - "$f" <<'PY'
+import sys, base64, subprocess
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    from PIL import Image
+    im = Image.open(p).convert('RGB')
+    if im.width < im.height: im = im.rotate(90, expand=True)
+    im.thumbnail((960, 960))
+    out = p.with_suffix('.jpg'); im.save(out, quality=70)
+    data = out.read_bytes()
+except Exception as e:
+    data = p.read_bytes()
+print(f"==SHOT {p.name} BEGIN==")
+b = base64.b64encode(data).decode()
+for i in range(0, len(b), 4000): print(b[i:i+4000])
+print(f"==SHOT {p.name} END==")
+PY
+done
