@@ -1,0 +1,162 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+const params = new URLSearchParams(location.search);
+const W = +(params.get('w')||844), H = +(params.get('h')||390);
+const view = params.get('view')||'play';
+const models = await (await fetch('../app/src/main/assets/models.json')).json();
+
+const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+renderer.setPixelRatio(+(params.get('dpr')||2));
+renderer.setSize(W,H);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const SKY = 0xBFE6FF;
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 35, 120);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x5a7a5a, 1.3));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-4,10,6); scene.add(sun);
+
+// ---- seeded random (same LCG as the game) ----
+let seed = 12345; const rnd = () => (seed = (seed*1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+
+// ---- course (same formulas as Course.java) ----
+const LEN = 600;
+const smooth = t => t<=0?0:t>=1?1:t*t*(3-2*t);
+const cx = s => smooth((s-15)/40) * (6*Math.sin(s*0.021) + 3*Math.sin(s*0.057+1.3));
+const hw = s => s < 20 ? 6 : Math.max(2.4, 6 - 3.2*s/LEN + 0.9*Math.sin(s*0.05));
+const rapids = [[60,75],[140,160],[230,250],[330,355],[430,460],[540,575]];
+const elev = s => { let y = 0.05*s; for (const [a,b] of rapids) y += 2.5*smooth((s-a)/(b-a)); return y; };
+
+function mat(color, emissive) {
+  return new THREE.MeshLambertMaterial({color, flatShading:true, emissive: emissive||0x000000});
+}
+function prim(p) {
+  let g;
+  if (p.shape==='sphere') g = new THREE.SphereGeometry(0.5, 12, 8);
+  else if (p.shape==='box') g = new THREE.BoxGeometry(1,1,1);
+  else if (p.shape==='cyl') g = new THREE.CylinderGeometry(0.5,0.5,1,10);
+  else g = new THREE.ConeGeometry(0.5,1,8);
+  const m = new THREE.Mesh(g, mat(p.color));
+  m.position.set(...p.pos); m.scale.set(...p.scale);
+  if (p.rot) m.rotation.set(...p.rot.map(d=>d*Math.PI/180));
+  return m;
+}
+function model(name) { const g = new THREE.Group(); models[name].forEach(p=>g.add(prim(p))); return g; }
+function rock(r) {
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const pos = g.attributes.position;
+  for (let i=0;i<pos.count;i++){ const k = 0.75+0.5*rnd(); pos.setXYZ(i,pos.getX(i)*k*r,pos.getY(i)*k*r*0.75,pos.getZ(i)*k*r); }
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, mat(0x8A8F98));
+}
+
+// ---- terrain: river + banks as one strip mesh ----
+function strip(s0, s1, profile) {
+  const pos=[], col=[], idx=[]; const step=1;
+  const n = profile(s0).length; let rows=0;
+  for (let s=s0; s<=s1; s+=step) {
+    for (const [x,y,c] of profile(s)) { pos.push(x, y, -s); const cc=new THREE.Color(c); col.push(cc.r,cc.g,cc.b); }
+    rows++;
+  }
+  for (let r=0;r<rows-1;r++) for (let i=0;i<n-1;i++){ const a=r*n+i,b=a+1,c=a+n,d=c+1; idx.push(a,b,c,b,d,c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col,3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const lavaBanks = [[300,330,1],[380,395,-1],[470,500,1],[520,540,-1]];
+const isLava = (s, side) => lavaBanks.some(([a,b,sd]) => sd===side && s>=a && s<=b);
+const s0 = +(params.get('s')||282);
+const bankProfile = side => s => {
+  const c=cx(s), w=hw(s), y=elev(s), lava=isLava(s,side);
+  const edge = lava ? 0xFF7A1F : 0xE9D59A;
+  const pts = [[c+side*w, y-0.3, edge],[c+side*(w+0.7), y+0.25, edge],[c+side*(w+1.6), y+0.6, lava?0x7A2E14:0x6FC877],
+               [c+side*(w+6), y+1.6 + Math.sin(s*0.3)*0.5, 0x5DBB63],[c+side*(w+18), y+4+Math.sin(s*0.11)*1.5, 0x4FA858],[c+side*(w+60), y+9, 0x4FA858]];
+  return side<0 ? pts.reverse() : pts;
+};
+const terrainMat = new THREE.MeshLambertMaterial({vertexColors:true, flatShading:true});
+scene.add(new THREE.Mesh(strip(s0-20, s0+140, bankProfile(-1)), terrainMat));
+scene.add(new THREE.Mesh(strip(s0-20, s0+140, bankProfile(1)), terrainMat));
+// lava glow on lava banks
+const lavaGlow = new THREE.MeshBasicMaterial({color:0xFFB01F});
+for (const [a,b,sd] of lavaBanks) {
+  if (b < s0-20 || a > s0+140) continue;
+  const g = strip(Math.max(a,s0-20), Math.min(b,s0+140), s => { const c=cx(s),w=hw(s),y=elev(s); const p=[[c+sd*(w+0.05), y+0.02, 0xFFB01F],[c+sd*(w+0.9), y+0.35, 0xFF5A1F]]; return sd<0?p.reverse():p; });
+  scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({vertexColors:true, side:THREE.DoubleSide})));
+}
+// water with streaks
+const wc = document.createElement('canvas'); wc.width=64; wc.height=256; const wx=wc.getContext('2d');
+wx.fillStyle='#3BA7E0'; wx.fillRect(0,0,64,256);
+for (let i=0;i<26;i++){ wx.fillStyle='rgba(255,255,255,'+(0.35+0.5*rnd())+')'; wx.fillRect(rnd()*60, rnd()*256, 2, 10+rnd()*16); }
+const wtex = new THREE.CanvasTexture(wc); wtex.wrapS=wtex.wrapT=THREE.RepeatWrapping; wtex.colorSpace=THREE.SRGBColorSpace;
+{
+  const pos=[],uv=[],col=[],idx=[]; let rows=0; const N=8;
+  for (let s=s0-20; s<=s0+140; s+=1) {
+    const c=cx(s),w=hw(s),y=elev(s); const fast = rapids.some(([a,b])=>s>=a&&s<=b);
+    for (let i=0;i<=N;i++){ const u=i/N; pos.push(c-w+2*w*u, y, -s); uv.push(u*w/2, s/6); const k=fast?1.0:0.85; col.push(k,k,fast?1:0.95); }
+    rows++;
+  }
+  for (let r=0;r<rows-1;r++) for (let i=0;i<N;i++){ const a=r*(N+1)+i,b=a+1,c=a+N+1,d=c+1; idx.push(a,b,c,b,d,c); }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2)); g.setAttribute('color',new THREE.Float32BufferAttribute(col,3)); g.setIndex(idx); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({map:wtex, vertexColors:true})));
+}
+// obstacles
+seed = 777;
+for (let s=30; s<LEN-10; s+= 5+rnd()*5) {
+  const r = 0.4+rnd()*0.6, c=cx(s), w=hw(s); const x = c + (rnd()*2-1)*(w-r);
+  const lavaPool = s>150 && rnd()<0.3;
+  if (s < s0-20 || s > s0+140) continue;
+  if (lavaPool) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r,r,0.1,14), new THREE.MeshBasicMaterial({color:0xFF7A1F}));
+    m.position.set(x, elev(s)+0.03, -s); scene.add(m);
+    const m2 = new THREE.Mesh(new THREE.CylinderGeometry(r*0.6,r*0.6,0.12,14), new THREE.MeshBasicMaterial({color:0xFFD34D}));
+    m2.position.set(x, elev(s)+0.05, -s); scene.add(m2);
+  } else { const m = rock(r); m.position.set(x, elev(s), -s); m.rotation.y=rnd()*6; scene.add(m); }
+}
+seed = 99;
+for (let s=0; s<LEN; s+=3) for (const side of [-1,1]) {
+  if (s < s0-20 || s > s0+140) continue;
+  const d = 2.5 + rnd()*10; const c=cx(s), w=hw(s); if (isLava(s,side)) continue;
+  const t = model(rnd()<0.7?'pine':'bush'); const k=0.8+rnd()*0.8; t.scale.setScalar(k);
+  t.position.set(c+side*(w+d), elev(s)+0.6+ d*0.16, -s); scene.add(t);
+}
+for (const cp of [100,200,300,400,500]) {
+  if (cp < s0-20 || cp > s0+140) continue;
+  const g = model('gate'); g.scale.set(hw(cp), 1, 1); g.position.set(cx(cp), elev(cp), -cp); scene.add(g);
+}
+
+// boat + crew
+const boatS = s0, bx = cx(boatS) - 0.6;
+const boat = new THREE.Group();
+boat.add(model('boat'));
+const otter = model('otter'); otter.position.set(0,0.05,-0.6); boat.add(otter);
+const cat = model('cat'); cat.position.set(0,0.05,0.6); boat.add(cat);
+const pL = model('paddle'); pL.position.set(-0.3,0.7,-0.6); pL.rotation.set(-0.5,0,-0.9); boat.add(pL);
+const pR = model('paddle'); pR.position.set(0.3,0.7,0.6); pR.rotation.set(0.3,0,0.7); boat.add(pR);
+boat.position.set(bx, elev(boatS), -boatS); boat.rotation.y = 0.12;
+scene.add(boat);
+// splash
+const splashMat = new THREE.MeshBasicMaterial({color:0xffffff});
+for (let i=0;i<7;i++){ const m=new THREE.Mesh(new THREE.SphereGeometry(0.06+rnd()*0.06,6,4),splashMat); m.position.set(bx-1.35+rnd()*0.4, elev(boatS)+0.1+rnd()*0.4, -boatS-0.9+rnd()*0.5); scene.add(m); }
+
+const cam = new THREE.PerspectiveCamera(58, W/H, 0.1, 400);
+if (view==='icon') {
+  boat.rotation.y = 0.75;
+  cam.fov = 40; cam.updateProjectionMatrix();
+  cam.position.set(bx+1.9, elev(boatS)+2.0, -boatS-2.6); cam.lookAt(bx-0.05, elev(boatS)+0.55, -boatS-0.1);
+} else if (view==='title') {
+  boat.rotation.y = 0.55;
+  cam.position.set(bx+0.8, elev(boatS)+1.6, -boatS-3.6); cam.lookAt(bx-0.6, elev(boatS)+0.6, -boatS);
+} else {
+  cam.position.set(bx-0.2, elev(boatS)+2.7, -boatS+4.8); cam.lookAt(bx, elev(boatS)+0.7, -boatS-6);
+}
+renderer.render(scene, cam);
+window.__done = true;
+</script>
+</body></html>
