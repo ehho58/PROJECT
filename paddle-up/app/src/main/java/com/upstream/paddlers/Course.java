@@ -96,7 +96,7 @@ final class Course {
 
     /** Downstream current speed (m/s). */
     static float current(float s) {
-        float base = 0.6f + 1.2f * Math.max(0, Math.min(1, s / LENGTH));
+        float base = 0.45f + 1.3f * Math.max(0, Math.min(1, s / LENGTH));
         return base + 1.6f * rapids(s);
     }
 

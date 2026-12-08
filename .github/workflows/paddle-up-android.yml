@@ -53,10 +53,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 33
           arch: x86_64
           target: google_apis
-          profile: pixel_4
+          # Pixel Tablet = 2560x1600 11-inch landscape tablet, same screen as the Galaxy Tab S11
+          profile: pixel_tablet
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash paddle-up/tools/smoke_test.sh apk/app-debug.apk smoke
       - uses: actions/upload-artifact@v4

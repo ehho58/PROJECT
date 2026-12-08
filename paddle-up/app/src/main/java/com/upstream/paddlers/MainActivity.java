@@ -44,6 +44,8 @@ public class MainActivity extends Activity implements Game.Listener {
     private TextView cpChip, bestDistText, bestTimeText, hudDist, hudTime, hudCp, toast, deathRestart, clearTime, clearOuts, clearBest;
     private ProgressView progress;
     private final SparseIntArray pointerSide = new SparseIntArray();
+    /** UI is designed for a ~390dp tall phone screen; scaled up on tablets such as the Galaxy Tab S11. */
+    private float uiScale = 1f;
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -55,6 +57,9 @@ public class MainActivity extends Activity implements Game.Listener {
         if (Build.VERSION.SDK_INT >= 28) {
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float shortDp = Math.min(dm.widthPixels, dm.heightPixels) / dm.density;
+        uiScale = Math.max(1f, Math.min(1.6f, shortDp / 430f));
         prefs = getSharedPreferences("paddlers", MODE_PRIVATE);
         game.checkpointsOn = prefs.getBoolean("checkpoints", true);
         game.listener = this;
@@ -489,8 +494,10 @@ public class MainActivity extends Activity implements Game.Listener {
         d.setColor(0x3310324A);
         d.setStroke(dp(3), 0xB0FFFFFF, dp(8), dp(6));
         v.setBackground(d);
-        v.addView(text(a, 16, Color.WHITE, true));
-        v.addView(text(b, 11, Color.WHITE, false));
+        for (TextView t : new TextView[]{text(a, 16, Color.WHITE, true), text(b, 11, Color.WHITE, false)}) {
+            t.setGravity(Gravity.CENTER);
+            v.addView(t, fillW());
+        }
         v.setClickable(false);
         v.setAlpha(0.85f);
         return v;
@@ -611,7 +618,7 @@ public class MainActivity extends Activity implements Game.Listener {
     private TextView text(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * uiScale);
         t.setTextColor(color);
         t.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         t.setIncludeFontPadding(false);
@@ -656,7 +663,7 @@ public class MainActivity extends Activity implements Game.Listener {
     }
 
     private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Math.round(v * uiScale * getResources().getDisplayMetrics().density);
     }
 
     /** Course progress bar with checkpoint ticks and a goal flag. */

@@ -16,7 +16,7 @@ final class Game {
     // Tuning
     static final float MASS = 1f, INERTIA = 0.45f;
     static final float DRAG_FWD = 0.7f, DRAG_SIDE = 4.0f, DRAG_ANG = 3.0f;
-    static final float STROKE_IMPULSE = 0.65f, STROKE_TIME = 0.25f;
+    static final float STROKE_IMPULSE = 0.8f, STROKE_TIME = 0.25f;
     static final float BRAKE_FORCE = 1.3f, HOLD_FOR_BRAKE = 0.22f;
     static final float PADDLE_LX = 0.45f, PADDLE_LF = 0.6f; // left paddle (otter, front); right (cat, back) mirrored
     static final float HULL_R = 0.4f;

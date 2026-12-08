@@ -124,7 +124,7 @@ final class World {
                 float sm = (s + prevS) / 2;
                 int col = Course.rapids(sm) > 0.5f ? waterFast : water;
                 for (int i = 0; i < n; i++) {
-                    float shade = ((i + (int) sm) % 2 == 0) ? 1f : 0.96f;
+                    float shade = ((i + (int) sm) % 2 == 0) ? 1f : 0.98f;
                     quad(c.lit, prev[i], prev[i + 1], row[i], row[i + 1], rgb(col, 16) * shade, rgb(col, 8) * shade, rgb(col, 0) * shade);
                 }
             }
