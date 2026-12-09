@@ -40,7 +40,7 @@ class SpeechToText:
         from faster_whisper import WhisperModel
 
         compute_type = self.config.compute_type
-        if device == "cpu" and compute_type == "auto":
+        if device == "cpu" and (compute_type == "auto" or "float16" in compute_type):
             compute_type = "int8"
         log.info("Whisper モデル %s を %s で読み込み中...", self.config.model, device)
         self._model = WhisperModel(self.config.model, device=device, compute_type=compute_type)

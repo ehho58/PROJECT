@@ -23,6 +23,7 @@
   .me { align-self:flex-end; background:#2a5d8f; }
   .bot { align-self:flex-start; background:var(--panel); }
   .sys { align-self:center; color:var(--muted); font-size:12px; }
+  .msg small { display:block; margin-top:4px; color:var(--muted); font-size:11px; }
   .msg img { display:block; max-width:160px; border-radius:8px; margin-bottom:4px; }
   footer { padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
   .row { display:flex; gap:8px; align-items:center; }
@@ -150,6 +151,14 @@ async function send(endpoint, fields, imageBlob, pending) {
       if (data.user_text) pending.lastChild.textContent = data.user_text; else pending.remove();
     }
     thinking.textContent = data.reply_text;
+    const t = data.timings_ms || {};
+    if (Object.keys(t).length) {
+      const total = Object.values(t).reduce((a, b) => a + b, 0);
+      const names = { stt: "認識", llm: "考える", tts: "声" };
+      const sm = document.createElement("small");
+      sm.textContent = `${(total / 1000).toFixed(1)}秒（` + Object.entries(t).map(([k, v]) => `${names[k] || k} ${(v / 1000).toFixed(1)}`).join(" / ") + "）";
+      thinking.appendChild(sm);
+    }
     await speak(data);
   } catch (e) {
     thinking.className = "msg sys"; thinking.textContent = "エラー: " + e.message;

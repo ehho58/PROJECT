@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
 DEFAULT_IMAGE_PROMPT = "カメラに何が映っているか教えて。"
@@ -31,6 +32,7 @@ class Reply:
     reply_text: str
     audio_wav: Optional[bytes] = None
     heard: bool = True
+    timings_ms: dict[str, int] = field(default_factory=dict)  # stt / llm / tts の処理時間
 
 
 class Assistant:
@@ -55,7 +57,9 @@ class Assistant:
         user_msg: dict[str, Any] = {"role": "user", "content": text}
         if image is not None:
             user_msg["images"] = [image]
+        t0 = time.perf_counter()
         reply_text = self.llm.chat(history + [user_msg])
+        t1 = time.perf_counter()
 
         # 履歴には画像そのものは残さない（文脈が重くなるため）。画像を見た事実だけ残す。
         stored_user = {"role": "user", "content": f"（カメラ画像あり）{text}" if image is not None else text}
@@ -64,13 +68,20 @@ class Assistant:
             h.extend([stored_user, {"role": "assistant", "content": reply_text}])
             del h[: max(0, len(h) - self.max_history_turns * 2)]
 
-        return Reply(user_text=text, reply_text=reply_text, audio_wav=self.tts.synthesize(reply_text))
+        audio = self.tts.synthesize(reply_text)
+        t2 = time.perf_counter()
+        timings = {"llm": round((t1 - t0) * 1000), "tts": round((t2 - t1) * 1000)}
+        return Reply(user_text=text, reply_text=reply_text, audio_wav=audio, timings_ms=timings)
 
     def respond_to_audio(self, session_id: str, audio: Any, image: Optional[bytes] = None) -> Reply:
+        t0 = time.perf_counter()
         text = self.stt.transcribe(audio)
+        stt_ms = round((time.perf_counter() - t0) * 1000)
         if not text:
             return Reply(user_text="", reply_text=NOT_HEARD, audio_wav=self.tts.synthesize(NOT_HEARD), heard=False)
-        return self.respond(session_id, text, image)
+        reply = self.respond(session_id, text, image)
+        reply.timings_ms = {"stt": stt_ms, **reply.timings_ms}
+        return reply
 
     def reset(self, session_id: str) -> None:
         with self._lock:

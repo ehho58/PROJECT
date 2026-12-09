@@ -37,6 +37,7 @@ def _to_json(reply: Reply) -> dict:
         "user_text": reply.user_text,
         "reply_text": reply.reply_text,
         "heard": reply.heard,
+        "timings_ms": reply.timings_ms,
         "audio_wav_b64": base64.b64encode(reply.audio_wav).decode("ascii") if reply.audio_wav else None,
     }
 

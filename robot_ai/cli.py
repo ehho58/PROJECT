@@ -91,6 +91,8 @@ def main() -> None:
             continue
         image = None
         print(f"ロボ  > {reply.reply_text}")
+        if reply.timings_ms:
+            print("        (" + " / ".join(f"{k} {v / 1000:.1f}秒" for k, v in reply.timings_ms.items()) + ")")
         if reply.audio_wav:
             play_wav(reply.audio_wav)
 

@@ -82,6 +82,7 @@ def test_api_endpoints():
 
     r = client.post("/api/voice", data={"session_id": "s"}, files={"audio": ("a.webm", b"audio", "audio/webm")})
     assert r.json()["user_text"] == "こんにちは"
+    assert set(r.json()["timings_ms"]) == {"stt", "llm", "tts"}
     assert len(llm.calls[1]) == 3  # 前回の往復 + 今回
 
     client.post("/api/reset", data={"session_id": "s"})

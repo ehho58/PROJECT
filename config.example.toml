@@ -3,19 +3,20 @@
 
 [llm]
 base_url = "http://127.0.0.1:11434"   # Ollama
-# 画像も理解できるモデルを使う。VRAM の目安:
-#   gemma3:4b  … 6GB〜 / gemma3:12b … 12GB〜 / gemma3:27b … 24GB〜
-#   qwen2.5vl:7b … 8GB〜（画像の細かい読み取りが得意）
-model = "gemma3:12b"
+# 画像も理解できるモデルを使う。RTX 5060 Ti 8GB の場合:
+#   gemma3:4b     … 既定。音声認識と同時に VRAM 8GB に収まる
+#   qwen2.5vl:3b  … 軽い。文字（ノート・プリント）の読み取りを比べたいとき
+#   gemma3:12b    … 賢いが 8GB に収まらず一部 CPU で動くため遅くなる（会話 5〜15 秒程度）
+model = "gemma3:4b"
 temperature = 0.7
-num_ctx = 8192
+num_ctx = 4096
 keep_alive = "30m"
 # system_prompt = """キャラクター設定を変えたいときはここに書く"""
 
 [stt]
 model = "large-v3-turbo"   # 重い場合は "medium" / "small"
 device = "auto"            # auto: GPU を試して駄目なら CPU / cuda / cpu
-compute_type = "auto"
+compute_type = "int8_float16"  # VRAM 約1GB。精度を上げたいときは "float16"（約1.6GB）
 language = "ja"
 
 [tts]

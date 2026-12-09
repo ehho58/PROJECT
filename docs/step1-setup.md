@@ -13,21 +13,33 @@
                                        └──────────────────────────────────┘
 ```
 
-## 目安となる PC スペック
-| 項目 | 最低 | 推奨 |
-|---|---|---|
-| GPU | NVIDIA VRAM 8GB（RTX 3060 / 4060 など） | VRAM 12〜16GB 以上 |
-| メモリ | 16GB | 32GB |
-| 空きディスク | 30GB | 50GB |
-| OS | Windows 10/11（Linux でも可） | |
+## この PC の構成（RTX 5060 Ti 8GB）
 
-VRAM ごとのおすすめモデル：
+VRAM 8GB に 3 つの AI を同時に載せるため、次のように割り振ります。**既定の設定がこの構成に合わせてあるので、`config.toml` はそのままで大丈夫です。**
 
-| VRAM | 会話・画像のモデル（`[llm] model`） | 音声認識（`[stt] model`） |
+| 役割 | 使うもの | 動かす場所 | VRAM の目安 |
+|---|---|---|---|
+| 会話・画像認識 | Ollama + `gemma3:4b` | GPU | 約 4〜5GB |
+| 音声認識 | Whisper `large-v3-turbo`（int8） | GPU | 約 1GB |
+| 音声合成 | VOICEVOX **CPU版** | CPU | 0GB（短い文なら CPU で十分速い） |
+| 画面表示・その他 | Windows | GPU | 約 0.5〜1GB |
+| **合計** | | | **約 6.5〜7GB / 8GB** |
+
+- **8GB を超えると**、Ollama がモデルの一部を CPU に回すため、返答が数倍遅くなります。ゲームや動画編集ソフトは閉じておいてください。
+- 使用量は `nvidia-smi`（PowerShell で実行）か、タスクマネージャー →「パフォーマンス」→「GPU」→「専用 GPU メモリ」で確認できます。`ollama ps` で `100% GPU` と出ていれば、全部 GPU に載っています。
+- 返答時間の目安：音声認識 0.5 秒前後＋考える 1〜3 秒＋声 0.5〜1 秒。実際の時間はチャットの各返答の下に表示されます。
+
+### RTX 50 シリーズの注意
+- **NVIDIA ドライバは最新版** にしてください（RTX 50 シリーズは新しいドライバと CUDA 12.8 以降が必要です）。
+- Ollama も最新版を入れてください。
+- 音声認識（faster-whisper）が GPU で動かないことがあります。その場合はログに「CPU に切り替えます」と出て、自動で CPU で動きます。CPU だと 1 回 2〜5 秒ほどかかるので、遅いと感じたら `[stt] model = "small"` にするか、ログを共有してください。
+
+### Ollama の VRAM 節約設定（推奨）
+Windows の「システム環境変数の編集」→「環境変数」で、ユーザー環境変数に次の 2 つを追加し、Ollama を再起動します。
+| 変数名 | 値 | 効果 |
 |---|---|---|
-| 8GB | `gemma3:4b` | `medium` |
-| 12〜16GB | `gemma3:12b`（既定） | `large-v3-turbo`（既定） |
-| 24GB 以上 | `gemma3:27b` | `large-v3-turbo` |
+| `OLLAMA_FLASH_ATTENTION` | `1` | 会話の文脈に使うメモリを減らす |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | 同上（精度への影響はほぼなし） |
 
 ---
 
@@ -36,9 +48,9 @@ VRAM ごとのおすすめモデル：
 1. **Python 3.11 以上**：https://www.python.org/ （インストール時に「Add python.exe to PATH」にチェック）
 2. **Ollama**（ローカルLLM）：https://ollama.com/ からインストールし、モデルをダウンロードする
    ```powershell
-   ollama pull gemma3:12b
+   ollama pull gemma3:4b
    ```
-3. **VOICEVOX**（音声合成）：https://voicevox.hiroshiba.jp/ から **GPU版** を入れて起動する。起動しているあいだは `http://127.0.0.1:50021` で使えます。
+3. **VOICEVOX**（音声合成）：https://voicevox.hiroshiba.jp/ から **CPU版** を入れて起動する（GPU の VRAM を会話AIに回すため）。起動しているあいだは `http://127.0.0.1:50021` で使えます。
    - 合成した音声を公開するときは「VOICEVOX:ずんだもん」のようにクレジット表記が必要です。
 4. **このリポジトリ**を取得し、Python パッケージを入れる
    ```powershell
@@ -52,7 +64,6 @@ VRAM ごとのおすすめモデル：
    pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
    copy config.example.toml config.toml
    ```
-   `config.toml` のモデル名を、上の表を見て自分の VRAM に合わせます。
 
 5. 初回起動時に Whisper のモデル（約1.6GB）が自動でダウンロードされます。**一度起動すれば、それ以降はネットなしで動きます。**
 
@@ -95,11 +106,12 @@ python -m robot_ai.server
 ## 4. うまくいかないとき
 | 症状 | 対処 |
 |---|---|
-| 返答まで 10 秒以上かかる | `config.toml` で小さいモデルにする（`gemma3:4b`、`medium`）。タスクマネージャーで GPU が使われているか確認 |
+| 返答まで 10 秒以上かかる | `ollama ps` で `100% GPU` になっているか確認。なっていなければ、ほかの GPU を使うアプリを閉じる／`num_ctx` を 2048 に下げる |
 | ログに「GPU で読み込めませんでした… CPU に切り替えます」と出る | `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"` を実行し、NVIDIA ドライバを更新する |
 | 返答は出るが声が出ない | VOICEVOX が起動しているか確認。起動していないときはスマホ側の読み上げに切り替わります。iPhone はマナーモードを解除する |
 | スマホでカメラ・マイクが使えない | URL が `https://` で始まっているか確認 |
-| 日本語の認識が弱い | `[stt] model` を `large-v3` にする（遅くなる） |
+| 日本語の認識が弱い | `[stt] compute_type` を `float16` にする（VRAM が約 0.6GB 増える） |
+| 画像の説明がいまいち | `ollama pull qwen2.5vl:3b` して `[llm] model` を切り替えて比べる。12b 以上は 8GB に収まらないので遅くなる |
 
 ## 5. 設定の変更
 - キャラクターや話し方：`config.toml` の `[llm] system_prompt`

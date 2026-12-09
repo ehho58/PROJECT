@@ -30,9 +30,9 @@ DEFAULT_SYSTEM_PROMPT = """\
 @dataclass
 class LLMConfig:
     base_url: str = "http://127.0.0.1:11434"
-    model: str = "gemma3:12b"
+    model: str = "gemma3:4b"  # VRAM 8GB 向け
     temperature: float = 0.7
-    num_ctx: int = 8192
+    num_ctx: int = 4096
     keep_alive: str = "30m"
     timeout_sec: float = 180.0
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
@@ -42,7 +42,7 @@ class LLMConfig:
 class STTConfig:
     model: str = "large-v3-turbo"
     device: str = "auto"  # auto / cuda / cpu
-    compute_type: str = "auto"
+    compute_type: str = "int8_float16"  # VRAM 節約（約1GB）。auto にすると float16
     language: str = "ja"
     beam_size: int = 5
 
