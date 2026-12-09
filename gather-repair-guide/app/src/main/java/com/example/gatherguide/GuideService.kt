@@ -635,11 +635,10 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         Live.step = step
         Live.detail = detail
         view?.show(rects, circles, yellow)
-        // 釣りモード改の黄色の枠（④ 釣り場）は赤枠と同じようにタップする。
-        // それ以外の黄色の枠（釣りで方位磁石に戻った）は、画面中央を上に押して前に進む
-        val yellowTap = yellow.isNotEmpty() && step.startsWith("釣り改")
-        updateAutoTap(step, if (yellowTap) yellow else rects)
-        updateForward(if (yellowTap) emptyList() else yellow)
+        updateAutoTap(step, rects)
+        // 黄色の枠: 釣りモード改④（釣り場）は枠内を押して上にずらし一覧をスクロールする。
+        // 釣りで方位磁石に戻ったときは画面中央を押して上にずらし前に進む
+        updateForward(yellow, spotScroll = step.startsWith("釣り改"))
     }
 
     // ---------------------------------------------------------------- auto tap
@@ -697,18 +696,21 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     // ---------------------------------------------------------------- forward (yellow frame)
 
     private var fwdPending = false
+    private var fwdSpot: RectF? = null // 釣りモード改④の黄色の枠（null なら画面中央で前進）
     private val fwdRunnable = Runnable { fireForward() }
 
     /**
      * 釣りで黄色の枠（方位磁石に戻った）が出たら、待ち時間のあとに画面中央を押したまま
      * 上へ少しずらして 1 秒保持する（移動スティックを前に倒す＝W キーの代わり）。
+     * 釣りモード改④の黄色の枠（釣り場）は、枠内を押したまま 0.5 秒で上へずらして 1 秒保持する（一覧のスクロール）。
      * 黄色の枠が出たままなら、また待ってからやり直す。
      */
-    private fun updateForward(yellow: List<RectF>) {
+    private fun updateForward(yellow: List<RectF>, spotScroll: Boolean) {
         if (!running || menuOpen || yellow.isEmpty() || !Prefs.bool(this, Prefs.KEY_AUTO_TAP, false)) {
             cancelForward()
             return
         }
+        fwdSpot = if (spotScroll) yellow[0] else null
         if (!fwdPending) {
             fwdPending = true
             scheduleForward(0)
@@ -725,17 +727,21 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private fun cancelForward() {
         handler.removeCallbacks(fwdRunnable)
         fwdPending = false
+        fwdSpot = null
     }
 
     private fun fireForward() {
         if (!running || menuOpen) return
         val b = windowManager?.maximumWindowMetrics?.bounds ?: return
-        val cx = b.exactCenterX()
-        val cy = b.exactCenterY()
+        val spot = fwdSpot
+        // 釣り場の一覧は枠の中心から、前進は画面の中央から
+        val cx = spot?.centerX() ?: b.exactCenterX()
+        val cy = spot?.centerY() ?: b.exactCenterY()
         val ty = cy - b.height() * 0.08f // 上へ画面の高さの 8% ずらす
-        val holdMs = Prefs.int(this, Prefs.KEY_FWD_HOLD).toLong()
-        // ① 中央を押して上へずらす（指は離さない）→ ② その位置で holdMs 保持してから離す
-        val move = GestureDescription.StrokeDescription(Path().apply { moveTo(cx, cy); lineTo(cx, ty) }, 0, 150, true)
+        val holdMs = if (spot != null) 1000L else Prefs.int(this, Prefs.KEY_FWD_HOLD).toLong()
+        val moveMs = if (spot != null) 500L else 150L
+        // ① 押して上へずらす（指は離さない）→ ② その位置で holdMs 保持してから離す
+        val move = GestureDescription.StrokeDescription(Path().apply { moveTo(cx, cy); lineTo(cx, ty) }, 0, moveMs, true)
         val ok = dispatchGesture(GestureDescription.Builder().addStroke(move).build(), object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) {
                 val hold = move.continueStroke(Path().apply { moveTo(cx, ty) }, 0, holdMs, false)
@@ -744,7 +750,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         }, null)
         if (!ok) Live.detail = "前進の操作ができません（ユーザー補助を一度オフ→オンにしてください）"
         // 操作が終わったあと、黄色の枠が出たままなら、また待ち時間をおいてやり直す
-        scheduleForward(150 + holdMs)
+        scheduleForward(moveMs + holdMs)
     }
 
     /** 画面座標の円（右下のボタンなど）の状態を色で判定する */
