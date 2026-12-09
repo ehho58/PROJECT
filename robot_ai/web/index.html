@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ロボAI</title>
+<style>
+  :root { --bg:#101418; --panel:#1b2128; --text:#e8edf2; --muted:#8a96a3; --accent:#3fb6a8; --rec:#e5484d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+         background:var(--bg); color:var(--text); display:flex; flex-direction:column; height:100dvh; }
+  header { display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--panel); }
+  header h1 { font-size:16px; margin:0; flex:1; }
+  #status { font-size:12px; color:var(--muted); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted); display:inline-block; }
+  .dot.ok { background:var(--accent); } .dot.ng { background:var(--rec); }
+  #camWrap { position:relative; background:#000; aspect-ratio: 4/3; max-height:38dvh; overflow:hidden; }
+  video { width:100%; height:100%; object-fit:cover; }
+  #camOff { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); }
+  #camBtns { position:absolute; right:8px; top:8px; display:flex; gap:6px; }
+  #log { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:85%; padding:8px 12px; border-radius:14px; line-height:1.5; white-space:pre-wrap; word-break:break-word; }
+  .me { align-self:flex-end; background:#2a5d8f; }
+  .bot { align-self:flex-start; background:var(--panel); }
+  .sys { align-self:center; color:var(--muted); font-size:12px; }
+  .msg img { display:block; max-width:160px; border-radius:8px; margin-bottom:4px; }
+  footer { padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  button { font:inherit; color:var(--text); background:#2b333c; border:0; border-radius:10px; padding:10px 12px; }
+  button:disabled { opacity:.5; }
+  #talk { flex:1; font-size:18px; padding:16px; background:var(--accent); color:#00201c; font-weight:bold; }
+  #talk.rec { background:var(--rec); color:#fff; }
+  #text { flex:1; font:inherit; padding:10px; border-radius:10px; border:0; background:#0c1014; color:var(--text); }
+  label { font-size:14px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  .small { padding:6px 10px; font-size:13px; background:rgba(0,0,0,.55); }
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot"></span>
+  <h1>ロボAI</h1>
+  <span id="status">接続確認中...</span>
+  <button id="reset" class="small" title="会話をリセット">リセット</button>
+</header>
+
+<div id="camWrap">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="camOff">カメラ停止中</div>
+  <div id="camBtns">
+    <button id="camToggle" class="small">カメラ開始</button>
+    <button id="camFlip" class="small" disabled>切替</button>
+  </div>
+</div>
+
+<div id="log"></div>
+
+<footer>
+  <div class="row">
+    <label><input type="checkbox" id="attach"> 話すときにカメラ画像も送る</label>
+  </div>
+  <div class="row">
+    <button id="look" disabled>👀 見て</button>
+    <button id="talk">🎤 タップして話す</button>
+  </div>
+  <form id="textForm" class="row">
+    <input id="text" placeholder="文字で話しかける" autocomplete="off">
+    <button type="submit">送信</button>
+  </form>
+</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const sessionId = localStorage.getItem("robotSession") || (() => {
+  const id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+  localStorage.setItem("robotSession", id); return id;
+})();
+
+// ---------- 表示 ----------
+function addMsg(cls, text, imageBlob) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  if (imageBlob) { const img = document.createElement("img"); img.src = URL.createObjectURL(imageBlob); div.appendChild(img); }
+  div.appendChild(document.createTextNode(text));
+  $("log").appendChild(div);
+  $("log").scrollTop = $("log").scrollHeight;
+  return div;
+}
+function setBusy(b) { $("look").disabled = b || !stream; if (!recorder) $("talk").disabled = b; }
+
+// ---------- 音声再生（iOS の自動再生制限対策で WebAudio を使う） ----------
+let audioCtx = null;
+function unlockAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+async function speak(reply) {
+  if (reply.audio_wav_b64) {
+    const bin = Uint8Array.from(atob(reply.audio_wav_b64), c => c.charCodeAt(0));
+    const buf = await audioCtx.decodeAudioData(bin.buffer);
+    const src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(audioCtx.destination); src.start();
+  } else if ("speechSynthesis" in window && reply.reply_text) {
+    const u = new SpeechSynthesisUtterance(reply.reply_text); u.lang = "ja-JP"; speechSynthesis.speak(u);
+  }
+}
+
+// ---------- カメラ ----------
+let stream = null, facing = "environment";
+async function startCamera() {
+  stopCamera();
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+  $("video").srcObject = stream;
+  $("camOff").style.display = "none";
+  $("camToggle").textContent = "カメラ停止"; $("camFlip").disabled = false; $("look").disabled = false;
+}
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $("video").srcObject = null;
+  $("camOff").style.display = ""; $("camToggle").textContent = "カメラ開始"; $("camFlip").disabled = true; $("look").disabled = true;
+}
+function captureFrame(maxSide = 1024) {
+  const v = $("video");
+  if (!stream || !v.videoWidth) return Promise.resolve(null);
+  const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, "image/jpeg", 0.85));
+}
+$("camToggle").onclick = async () => {
+  unlockAudio();
+  try { stream ? stopCamera() : await startCamera(); }
+  catch (e) { addMsg("sys", "カメラを開けません: " + e.message); }
+};
+$("camFlip").onclick = async () => { facing = facing === "environment" ? "user" : "environment"; await startCamera(); };
+
+// ---------- サーバーへ送信 ----------
+async function send(endpoint, fields, imageBlob, pending) {
+  const fd = new FormData();
+  fd.append("session_id", sessionId);
+  for (const [k, v] of Object.entries(fields)) v[1] ? fd.append(k, v[0], v[1]) : fd.append(k, v[0]);
+  if (imageBlob) fd.append("image", imageBlob, "frame.jpg");
+  setBusy(true);
+  const thinking = addMsg("bot", "考え中...");
+  try {
+    const r = await fetch(endpoint, { method: "POST", body: fd });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || r.status);
+    if (pending) {
+      if (data.user_text) pending.lastChild.textContent = data.user_text; else pending.remove();
+    }
+    thinking.textContent = data.reply_text;
+    await speak(data);
+  } catch (e) {
+    thinking.className = "msg sys"; thinking.textContent = "エラー: " + e.message;
+    if (pending && pending.lastChild.textContent === "（音声認識中...）") pending.remove();
+  } finally { setBusy(false); }
+}
+
+// ---------- 録音 ----------
+let recorder = null, chunks = [];
+function pickMime() {
+  for (const m of ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"])
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  return "";
+}
+let micStream = null;
+async function startRec() {
+  micStream = micStream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const mime = pickMime();
+  recorder = new MediaRecorder(micStream, mime ? { mimeType: mime } : undefined);
+  chunks = [];
+  recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+  recorder.onstop = onRecStop;
+  recorder.start();
+  $("talk").classList.add("rec"); $("talk").textContent = "⏹ タップして送信";
+}
+async function onRecStop() {
+  const type = recorder.mimeType || "audio/webm";
+  recorder = null;
+  $("talk").classList.remove("rec"); $("talk").textContent = "🎤 タップして話す";
+  const blob = new Blob(chunks, { type });
+  const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+  const image = $("attach").checked ? await captureFrame() : null;
+  const pending = addMsg("me", "（音声認識中...）", image);
+  await send("/api/voice", { audio: [blob, "speech." + ext] }, image, pending);
+}
+$("talk").onclick = async () => {
+  unlockAudio();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  try { recorder ? recorder.stop() : await startRec(); }
+  catch (e) { addMsg("sys", "マイクを使えません: " + e.message); recorder = null; }
+};
+
+$("look").onclick = async () => {
+  unlockAudio();
+  const image = await captureFrame();
+  if (!image) return;
+  const text = "カメラに何が映っているか教えて。";
+  addMsg("me", text, image);
+  await send("/api/chat", { text: [text] }, image);
+};
+
+$("textForm").onsubmit = async (e) => {
+  e.preventDefault(); unlockAudio();
+  const text = $("text").value.trim(); if (!text) return;
+  $("text").value = "";
+  const image = $("attach").checked ? await captureFrame() : null;
+  addMsg("me", text, image);
+  await send("/api/chat", { text: [text] }, image);
+};
+
+$("reset").onclick = async () => {
+  const fd = new FormData(); fd.append("session_id", sessionId);
+  await fetch("/api/reset", { method: "POST", body: fd });
+  $("log").innerHTML = ""; addMsg("sys", "会話をリセットしました");
+};
+
+// ---------- 状態確認 ----------
+async function checkHealth() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    $("dot").className = "dot " + (h.ok ? "ok" : "ng");
+    const bad = Object.entries(h.components).filter(([, v]) => !v.ok).map(([k, v]) => `${k}: ${v.detail}`);
+    $("status").textContent = h.ok ? "準備OK" : "要確認";
+    $("status").title = bad.join("\n");
+    if (bad.length) addMsg("sys", bad.join("\n"));
+  } catch (e) { $("dot").className = "dot ng"; $("status").textContent = "PC に接続できません"; }
+}
+if (!navigator.mediaDevices) addMsg("sys", "このページは https で開かないとカメラ・マイクが使えません");
+checkHealth();
+</script>
+</body>
+</html>

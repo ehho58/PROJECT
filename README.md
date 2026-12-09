@@ -1,3 +1,10 @@
+# 自作AIロボット プロジェクト
+
+- [要件定義書](docs/ai-robot-requirements.md)
+- [STEP 1：PC にローカルAIを構築（音声会話＋スマホカメラ）](docs/step1-setup.md) … `robot_ai/`
+
+---
+
 # list_images
 
 端末に保存されている画像ファイル名を取得するコマンドラインツールです。
