@@ -1,5 +1,6 @@
 # 自作AIロボット プロジェクト
 
+- [引き継ぎメモ（現在地と次にやること）](docs/HANDOFF.md)
 - [要件定義書](docs/ai-robot-requirements.md)
 - [STEP 1：PC にローカルAIを構築（音声会話＋スマホカメラ）](docs/step1-setup.md) … `robot_ai/`
 
