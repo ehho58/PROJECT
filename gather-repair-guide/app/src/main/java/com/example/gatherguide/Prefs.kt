@@ -45,6 +45,20 @@ object Prefs {
     const val MODE_GATHER = "gather"
     const val MODE_FISH = "fish"
     const val MODE_QUEST = "quest"
+    const val MODE_FISH2 = "fish2"      // 釣りモード改（釣り場を選んでから釣りへ誘導）
+    const val KEY_FISH_SPOT = "fishSpot"     // 選んだ釣り場（FISH_SPOTS の番号）
+    const val KEY_FISHK_STEP = "fishkStep"   // 釣りモード改の現在の手順（FishKStep の順番）
+
+    /** 釣り場（名前・必要レベル・アイコン）。アイコンはゲーム画面から切り抜いたもの */
+    class Spot(val name: String, val level: Int, val icon: Int)
+    val FISH_SPOTS = listOf(
+        Spot("小さな釣り場", 1, R.drawable.fish_spot_small),
+        Spot("南側の城壁釣り場", 1, R.drawable.fish_spot_south),
+        Spot("東側の城壁釣り場", 10, R.drawable.fish_spot_east),
+        Spot("海辺の釣り場", 20, R.drawable.fish_spot_seaside),
+        Spot("旧釣り場", 25, R.drawable.fish_spot_old),
+        Spot("河口釣り場", 25, R.drawable.fish_spot_estuary),
+    )
 
     // クエストモード
     const val KEY_QUEST_TYPE = "questType"   // gold（ゴールド収集）/ exp・deep・アルバイトは準備中
@@ -98,6 +112,18 @@ object Prefs {
         of(ctx).edit().putString(KEY_MODE, m).putBoolean(KEY_REPAIR, false).putInt(KEY_REPAIR_STEP, 0)
             .putString(KEY_QUEST_TYPE, QUEST_GOLD).putInt(KEY_GOLD_STEP, 0).apply()
     fun isQuest(ctx: Context) = mode(ctx) == MODE_QUEST
+    fun isFish2(ctx: Context) = mode(ctx) == MODE_FISH2
+
+    fun spot(ctx: Context): Spot = FISH_SPOTS.getOrElse(of(ctx).getInt(KEY_FISH_SPOT, 1)) { FISH_SPOTS[1] }
+    /** 釣り場を選んで釣りモード改を①から始める */
+    fun startFish2(ctx: Context, spotIndex: Int) {
+        setMode(ctx, MODE_FISH2)
+        of(ctx).edit().putInt(KEY_FISH_SPOT, spotIndex).putInt(KEY_FISHK_STEP, 0).apply()
+    }
+    fun fishkStep(ctx: Context): Analyzer.FishKStep =
+        Analyzer.FishKStep.entries.getOrElse(of(ctx).getInt(KEY_FISHK_STEP, 0)) { Analyzer.FishKStep.K1 }
+    fun setFishkStep(ctx: Context, step: Analyzer.FishKStep) =
+        of(ctx).edit().putInt(KEY_FISHK_STEP, step.ordinal).apply()
 
     fun goldStep(ctx: Context): Analyzer.GoldStep =
         Analyzer.GoldStep.entries.getOrElse(of(ctx).getInt(KEY_GOLD_STEP, 0)) { Analyzer.GoldStep.G1 }
@@ -110,6 +136,7 @@ object Prefs {
         MODE_FISH -> "釣りモード"
         MODE_GATHER -> "採取モード"
         MODE_QUEST -> "クエスト：ゴールド収集"
+        MODE_FISH2 -> "釣り改：${spot(ctx).name}"
         else -> "ガイドOFF"
     }
 

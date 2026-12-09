@@ -46,6 +46,8 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     // クエスト：ゴールド収集
     private var goldChoice: Analyzer.GoldChoice? = null
+    // 釣りモード改: ⑤「釣り場に移動」を光らせたか（その画面が消えたら⑥の釣りへ）
+    private var fishk5Shown = false
     private var lootSince = 0L
     /** sticky な手順で、読み取りが途切れたときに出し続ける直前の枠 */
     private var lastRepairRects: List<RectF> = emptyList()
@@ -78,7 +80,9 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         when (key) {
             Prefs.KEY_ACTIVE -> if (Prefs.isActive(this)) start() else stop()
-            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE, Prefs.KEY_GOLD_STEP -> {
+            Prefs.KEY_REPAIR, Prefs.KEY_REPAIR_STEP, Prefs.KEY_MODE, Prefs.KEY_GOLD_STEP,
+            Prefs.KEY_FISHK_STEP, Prefs.KEY_FISH_SPOT -> {
+                fishk5Shown = false
                 compassSince = 0
                 lastRepairRects = emptyList()
                 fishLast = false
@@ -235,7 +239,9 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     private fun analyze(hw: Bitmap, screen: Rect, winLeft: Int, winTop: Int) {
         // 釣りモード（修理の割り込み中でなければ）はアタリの監視だけ行う
-        if (Prefs.isFish(this) && !Prefs.isRepair(this)) {
+        // 釣りモード改は⑥（釣り場に着いたあと）から従来の釣りモードと同じ監視
+        val fish2Fishing = Prefs.isFish2(this) && Prefs.fishkStep(this) == Analyzer.FishKStep.K6
+        if ((Prefs.isFish(this) || fish2Fishing) && !Prefs.isRepair(this)) {
             fishAnalyze(hw, screen, winLeft, winTop)
             scheduleNext()
             return
@@ -259,6 +265,10 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
         if (Prefs.isQuest(this)) {
             questAnalyze(hw, button, act, screen, winLeft, winTop, circles)
+            return
+        }
+        if (Prefs.isFish2(this) && !Prefs.isRepair(this)) {
+            fishkAnalyze(hw, button, screen, winLeft, winTop, circles)
             return
         }
 
@@ -369,6 +379,66 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             return
         }
         show("修理${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
+    }
+
+    /** 釣りモード改の①〜⑤。①（方位磁石の画面）は色、それ以外は文字認識で判定する */
+    private fun fishkAnalyze(
+        hw: Bitmap, button: Analyzer.Button, screen: Rect, winLeft: Int, winTop: Int,
+        circles: List<Pair<RectF, Boolean>>,
+    ) {
+        if (button == Analyzer.Button.COMPASS) {
+            // ① 左上の顔アイコン（顔は変わるので位置で光らせる）
+            val w = screen.width().toFloat(); val h = screen.height().toFloat(); val r = w * 0.045f
+            val face = RectF(w * 0.04f - r, h * 0.068f - r, w * 0.04f + r, h * 0.068f + r)
+            resolveFishK(mapOf(Analyzer.FishKStep.K1 to listOf(face)), false, screen, circles)
+            scheduleNext()
+            return
+        }
+        val full = hw.copy(Bitmap.Config.ARGB_8888, false)
+        recognizer.process(InputImage.fromBitmap(full, 0))
+            .addOnSuccessListener { text ->
+                if (running && Prefs.isFish2(this)) {
+                    val scan = Analyzer.fishkCandidates(text, full, Prefs.spot(this).name)
+                    val cands = scan.cands.mapValues { (_, rs) -> rs.map { RectF(it).apply { offset(winLeft.toFloat(), winTop.toFloat()) } } }
+                    resolveFishK(cands, scan.yellow, screen, circles)
+                }
+                scheduleNext()
+            }
+            .addOnFailureListener { e ->
+                show("文字認識エラー", e.message ?: "", emptyList(), screen, circles)
+                scheduleNext()
+            }
+    }
+
+    /** 釣りモード改の手順を順番どおりに進める。⑤の画面が消えたら⑥（釣りの監視）へ */
+    private fun resolveFishK(
+        cands: Map<Analyzer.FishKStep, List<RectF>>, yellow: Boolean, screen: Rect, circles: List<Pair<RectF, Boolean>>,
+    ) {
+        val cur = Prefs.fishkStep(this)
+        if (cur == Analyzer.FishKStep.K5 && Analyzer.FishKStep.K5 !in cands && fishk5Shown) {
+            Prefs.setFishkStep(this, Analyzer.FishKStep.K6)
+            show("釣り改⑥ 釣り場へ移動中", "着いたらアタリを監視します", emptyList(), screen, circles)
+            return
+        }
+        val next = cur.next
+        val step = when {
+            cur in cands -> cur
+            next != null && next != Analyzer.FishKStep.K6 && next in cands -> next.also { Prefs.setFishkStep(this, it) }
+            else -> null
+        }
+        if (step == null) {
+            show("釣り改${cur.label} 待機中", "次は ${next?.label ?: "—"}（${next?.action ?: ""}）の画面を待っています",
+                emptyList(), screen, circles)
+            return
+        }
+        if (step == Analyzer.FishKStep.K5) fishk5Shown = true
+        val rects = cands.getValue(step)
+        if (step == Analyzer.FishKStep.K4 && yellow) {
+            show("釣り改④ 釣り場を選ぶ", "「${Prefs.spot(this).name}」が見えません。一覧をスクロールしてください",
+                emptyList(), screen, circles, yellow = rects)
+        } else {
+            show("釣り改${step.label} ${step.action}", if (rects.isEmpty()) "押す場所を読み取れません" else "", rects, screen, circles)
+        }
     }
 
     /** クエスト：ゴールド収集。①⑧（方位磁石の画面）は色、それ以外は文字認識で判定する */
