@@ -43,6 +43,10 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
     private val menuButton = MenuIcon(context)
     private val picker = LinearLayout(context)
     private val menuScroll = MaxHeightScroll(context)
+    /** 釣りモード改の釣り場の選択画面 */
+    private val spotScroll = MaxHeightScroll(context)
+    private val spotBody = LinearLayout(context)
+    private var spotSelected = 1
     private val menuBody = LinearLayout(context)
     private var headerNow: TextView? = null
 
@@ -90,10 +94,21 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
             addView(menuBody, MATCH_PARENT, WRAP_CONTENT)
         }
         addView(menuScroll, LayoutParams(dp(380), WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        spotBody.apply {
+            orientation = VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        spotScroll.apply {
+            visibility = GONE
+            background = panelBg()
+            addView(spotBody, MATCH_PARENT, WRAP_CONTENT)
+        }
+        addView(spotScroll, LayoutParams(dp(440), WRAP_CONTENT).apply { topMargin = dp(6) })
         refreshBar()
     }
 
-    val isOpen get() = picker.visibility == VISIBLE || menuScroll.visibility == VISIBLE
+    val isOpen get() = picker.visibility == VISIBLE || menuScroll.visibility == VISIBLE || spotScroll.visibility == VISIBLE
 
     // ------------------------------------------------------------------ bar
 
@@ -115,6 +130,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         Prefs.isRepair(ctx) -> Color.argb(225, 230, 110, 20)
         Prefs.isFish(ctx) -> Color.argb(225, 40, 120, 220)
         Prefs.isQuest(ctx) -> Color.argb(225, 130, 80, 210)
+        Prefs.isFish2(ctx) -> Color.argb(225, 20, 150, 160)
         Prefs.isOff(ctx) -> Color.argb(225, 100, 104, 118)
         else -> Color.argb(225, 30, 150, 90)
     }
@@ -150,6 +166,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
 
     fun closeAll() {
         picker.visibility = GONE
+        spotScroll.visibility = GONE
         closeMenu()
         refreshBar()
         host.onOpenChanged(false)
@@ -193,6 +210,15 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         item("ガイドOFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         item("採取モード", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         item("釣りモード", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
+        // 釣りモード改: 選ぶと釣り場の選択画面を開く
+        picker.addView(TextView(ctx).apply {
+            val selected = cur == Prefs.MODE_FISH2
+            text = (if (selected) "✓ " else "　 ") + "釣りモード改（釣り場を選ぶ）"
+            textSize = 16f; setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            if (selected) background = rounded(Color.rgb(20, 150, 160), 12)
+            setOnClickListener { openSpotPicker() }
+        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         // クエストモード: タップで種類を下に開く（準備中の種類は選べない）
         picker.addView(TextView(ctx).apply {
             text = "　 クエストモード  " + if (questExpanded) "▲" else "▼"
@@ -249,7 +275,7 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
         // 2. 作業モード
         section("作業モード")
         val modes = LinearLayout(ctx).apply { orientation = HORIZONTAL }
-        fun modeBtn(label: String, mode: String?, color: Int) {
+        fun modeBtn(label: String, mode: String?, color: Int, onClick: (() -> Unit)? = null) {
             val selected = mode == Prefs.mode(ctx)
             modes.addView(TextView(ctx).apply {
                 text = if (mode == null) "$label\n準備中" else label
@@ -259,13 +285,14 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
                 setPadding(0, dp(8), 0, dp(8))
                 background = rounded(if (selected) color else Color.rgb(60, 64, 80), 10)
                 if (mode != null) setOnClickListener {
-                    if (!selected) Prefs.setMode(ctx, mode)
+                    if (onClick != null) onClick() else if (!selected) Prefs.setMode(ctx, mode)
                 }
-            }, LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
+            }, LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         }
         modeBtn("OFF", Prefs.MODE_OFF, Color.rgb(100, 104, 118))
         modeBtn("採取", Prefs.MODE_GATHER, Color.rgb(30, 150, 90))
         modeBtn("釣り", Prefs.MODE_FISH, Color.rgb(40, 120, 220))
+        modeBtn("釣り改", Prefs.MODE_FISH2, Color.rgb(20, 150, 160)) { openSpotPicker() }
         modeBtn("クエスト", Prefs.MODE_QUEST, Color.rgb(130, 80, 210))
         menuBody.addView(modes)
 
@@ -306,16 +333,23 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
             row.addView(smallBtn("▶") { Prefs.goldStep(ctx).next?.let { Prefs.setGoldStep(ctx, it) } })
             row.addView(smallBtn("①から") { Prefs.setGoldStep(ctx, Analyzer.GoldStep.G1) })
             menuBody.addView(row, LayoutParams(MATCH_PARENT, dp(52)))
+        } else if (Prefs.isFish2(ctx)) {
+            section("釣り改の設定")
+            val spotRow = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            spotRow.addView(label("釣り場"), LayoutParams(0, WRAP_CONTENT, 1f))
+            spotRow.addView(TextView(ctx).apply { text = Prefs.spot(ctx).name; textSize = 14f; setTextColor(Color.WHITE) })
+            spotRow.addView(smallBtn("変更") { openSpotPicker() })
+            menuBody.addView(spotRow, LayoutParams(MATCH_PARENT, dp(52)))
+            val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(label("手順"), LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(smallBtn("◀") { Prefs.fishkStep(ctx).prev?.let { Prefs.setFishkStep(ctx, it) } })
+            row.addView(smallBtn(Prefs.fishkStep(ctx).label, Color.rgb(20, 150, 160)) {})
+            row.addView(smallBtn("▶") { Prefs.fishkStep(ctx).next?.let { Prefs.setFishkStep(ctx, it) } })
+            row.addView(smallBtn("①から") { Prefs.setFishkStep(ctx, Analyzer.FishKStep.K1) })
+            menuBody.addView(row, LayoutParams(MATCH_PARENT, dp(52)))
+            fishSettings()
         } else if (Prefs.isFish(ctx)) {
-            section("釣りの設定（アタリ通知）")
-            textRow("監視する色", Prefs.fishColorString(ctx), InputType.TYPE_CLASS_TEXT, swatch = true) { v ->
-                if (Prefs.parseColor(v) != null) { Prefs.putString(ctx, Prefs.KEY_FISH_COLOR, v.trim()); true } else false
-            }
-            stepperRow("しきい値", { "%.1f %%".format(Prefs.int(ctx, Prefs.KEY_FISH_TH) / 10f) }) { d ->
-                Prefs.putInt(ctx, Prefs.KEY_FISH_TH, (Prefs.int(ctx, Prefs.KEY_FISH_TH) + d * 5).coerceIn(5, 300))
-            }
-            switchRow("振動で知らせる", Prefs.bool(ctx, Prefs.KEY_FISH_VIBRATE, true)) { Prefs.putBool(ctx, Prefs.KEY_FISH_VIBRATE, it) }
-            switchRow("音で知らせる", Prefs.bool(ctx, Prefs.KEY_FISH_SOUND, true)) { Prefs.putBool(ctx, Prefs.KEY_FISH_SOUND, it) }
+            fishSettings()
         } else {
             section("採取の設定")
             textRow("探すアイテム名", Prefs.target(ctx), InputType.TYPE_CLASS_TEXT) { v ->
@@ -358,6 +392,64 @@ class TopPanel(context: Context, private val host: Host) : LinearLayout(context)
 
         // 6. 閉じる
         menuBody.addView(wideBtn("閉じる", Color.rgb(70, 74, 92)) { closeAll() }, LayoutParams(MATCH_PARENT, dp(44)).apply { topMargin = dp(10) })
+    }
+
+
+    /** 釣りの設定（釣りモードと釣りモード改で共通） */
+    private fun fishSettings() {
+        section("釣りの設定（アタリ通知）")
+        textRow("監視する色", Prefs.fishColorString(ctx), InputType.TYPE_CLASS_TEXT, swatch = true) { v ->
+            if (Prefs.parseColor(v) != null) { Prefs.putString(ctx, Prefs.KEY_FISH_COLOR, v.trim()); true } else false
+        }
+        stepperRow("しきい値", { "%.1f %%".format(Prefs.int(ctx, Prefs.KEY_FISH_TH) / 10f) }) { d ->
+            Prefs.putInt(ctx, Prefs.KEY_FISH_TH, (Prefs.int(ctx, Prefs.KEY_FISH_TH) + d * 5).coerceIn(5, 300))
+        }
+        switchRow("振動で知らせる", Prefs.bool(ctx, Prefs.KEY_FISH_VIBRATE, true)) { Prefs.putBool(ctx, Prefs.KEY_FISH_VIBRATE, it) }
+        switchRow("音で知らせる", Prefs.bool(ctx, Prefs.KEY_FISH_SOUND, true)) { Prefs.putBool(ctx, Prefs.KEY_FISH_SOUND, it) }
+    }
+
+    // ------------------------------------------------------------------ spot picker（釣りモード改）
+
+    private fun openSpotPicker() {
+        picker.visibility = GONE
+        closeMenu()
+        spotSelected = if (Prefs.isFish2(ctx)) Prefs.FISH_SPOTS.indexOf(Prefs.spot(ctx)) else 1
+        buildSpotPicker()
+        spotScroll.visibility = VISIBLE
+        host.onOpenChanged(true)
+    }
+
+    private fun buildSpotPicker() {
+        spotBody.removeAllViews()
+        spotBody.addView(TextView(ctx).apply { text = "釣り場を選んでください"; textSize = 18f; setTextColor(Color.WHITE) })
+        spotBody.addView(TextView(ctx).apply {
+            text = "選んだ釣り場で釣りモード改を始めます"; textSize = 13f; setTextColor(Color.rgb(190, 200, 215))
+            setPadding(0, dp(2), 0, dp(8))
+        })
+        Prefs.FISH_SPOTS.forEachIndexed { i, sp ->
+            val selected = i == spotSelected
+            val row = LinearLayout(ctx).apply {
+                orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(14), dp(6))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (selected) Color.rgb(20, 120, 130) else Color.rgb(50, 54, 68))
+                    if (selected) setStroke(dp(2), Color.rgb(80, 220, 230))
+                }
+                setOnClickListener { spotSelected = i; buildSpotPicker() }
+            }
+            row.addView(android.widget.ImageView(ctx).apply { setImageResource(sp.icon) }, LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) })
+            row.addView(TextView(ctx).apply { text = sp.name; textSize = 16f; setTextColor(Color.WHITE) }, LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(TextView(ctx).apply { text = "Lv.${sp.level}"; textSize = 14f; setTextColor(Color.rgb(190, 200, 215)) })
+            spotBody.addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        val buttons = LinearLayout(ctx).apply { orientation = HORIZONTAL }
+        buttons.addView(wideBtn("キャンセル", Color.rgb(70, 74, 92)) { closeAll() }, LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) })
+        buttons.addView(wideBtn("この釣り場で開始", Color.rgb(20, 150, 160)) {
+            Prefs.startFish2(ctx, spotSelected)
+            closeAll()
+        }, LayoutParams(0, dp(44), 1f))
+        spotBody.addView(buttons, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
     }
 
     // ------------------------------------------------------------------ text input

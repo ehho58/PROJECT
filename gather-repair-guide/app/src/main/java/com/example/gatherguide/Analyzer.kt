@@ -418,6 +418,75 @@ object Analyzer {
         return GoldScan(out, coins, choice)
     }
 
+    // ================================================================ 釣りモード改
+
+    /** 釣りモード改の手順。この順番でしか進まない。K6 は従来の釣りモードと同じ監視 */
+    enum class FishKStep(val label: String, val action: String) {
+        K1("①", "左上の顔アイコンを押す"),
+        K2("②", "生活スキルを押す"),
+        K3("③", "釣りを押す"),
+        K4("④", "釣り場を選ぶ"),
+        K5("⑤", "釣り場に移動を押す"),
+        K6("⑥", "釣り（アタリを監視）");
+
+        val next: FishKStep? get() = entries.getOrNull(ordinal + 1)
+        val prev: FishKStep? get() = entries.getOrNull(ordinal - 1)
+    }
+
+    /** yellow: K4 で選んだ釣り場が見えず、黄色の枠でスクロールを促しているとき */
+    class FishKScan(val cands: Map<FishKStep, List<RectF>>, val yellow: Boolean)
+
+    /** 釣りモード改で、いまの画面がどの手順に当てはまるか（文字認識で判定できるもの。①は色で判定） */
+    fun fishkCandidates(text: Text, bmp: Bitmap, spotName: String): FishKScan {
+        val lines = linesOf(text)
+        val w = bmp.width.toFloat()
+        val h = bmp.height.toFloat()
+        val out = LinkedHashMap<FishKStep, List<RectF>>()
+        var yellow = false
+
+        val moveLink = lines.firstOrNull { it.text.contains("釣り場に移動") }
+        val skillTitle = lines.any { it.text.contains("生活スキル") && it.box.centerX() > w * 0.1f && it.box.centerY() < h * 0.1f }
+        val spotLines = lines.filter { l -> l.box.centerX() > w * 0.5f && Prefs.FISH_SPOTS.any { l.text.contains(it.name) } }
+        val sideMenu = lines.any { l -> l.box.centerX() < w * 0.1f && listOf("マイページ", "戦闘スキル", "クラス").any { l.text.contains(it) } }
+
+        if (moveLink != null) {
+            // ⑤ 釣り場の詳細 →「釣り場に移動」
+            out[FishKStep.K5] = listOf(pad(subBox(moveLink, "釣り場に移動"), moveLink.box.height() * 0.6f))
+        } else if (spotLines.isNotEmpty()) {
+            // ④ 釣り場の一覧: 選んだ釣り場なら赤、見えなければ「小さな釣り場」か、いちばん上に見えている釣り場を黄色
+            fun row(l: Line): RectF {
+                val cy = l.box.exactCenterY()
+                return RectF(w * 0.553f, cy - h * 0.052f, w * 0.947f, cy + h * 0.052f)
+            }
+            val sel = spotLines.firstOrNull { it.text.contains(spotName) }
+            if (sel != null) out[FishKStep.K4] = listOf(row(sel))
+            else {
+                val small = spotLines.firstOrNull { it.text.contains("小さな釣り場") } ?: spotLines.minByOrNull { it.box.top }!!
+                out[FishKStep.K4] = listOf(row(small))
+                yellow = true
+            }
+        } else if (skillTitle) {
+            // ③ 生活スキルの一覧 →「釣り」（アイコンとレベルも含めた枠）
+            val fish = lines.firstOrNull { it.text == "釣り" && it.box.centerX() < w * 0.55f }
+            if (fish != null) {
+                val cx = fish.box.exactCenterX()
+                out[FishKStep.K3] = listOf(RectF(cx - w * 0.05f, fish.box.top - h * 0.145f, cx + w * 0.05f, fish.box.bottom + h * 0.06f))
+            } else {
+                out[FishKStep.K3] = listOf(RectF(w * 0.118f, h * 0.37f, w * 0.219f, h * 0.61f))
+            }
+        } else if (sideMenu) {
+            // ② マイページ → 左の「生活スキル」（読めなければ決まった位置）
+            val lv = lines.firstOrNull { it.text.contains("生活スキル") && it.box.centerX() < w * 0.1f }
+            out[FishKStep.K2] = listOf(
+                if (lv != null) {
+                    val b = subBox(lv, "生活スキル"); val lh = b.height().toFloat()
+                    RectF(b.left - w * 0.008f, b.top - lh * 2.4f, b.right + w * 0.008f, b.bottom + lh * 0.5f)
+                } else RectF(w * 0.008f, h * 0.525f, w * 0.092f, h * 0.625f)
+            )
+        }
+        return FishKScan(out, yellow)
+    }
+
     /** 右上のコイン数（銀色のコインの横の数字＝右上でいちばん右にある数字）を読む */
     private fun readCoins(lines: List<Line>, w: Float, h: Float): Int? {
         val top = lines.filter { it.box.centerY() < h * 0.09f && it.box.right > w * 0.75f }
