@@ -635,8 +635,11 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         Live.step = step
         Live.detail = detail
         view?.show(rects, circles, yellow)
-        updateAutoTap(step, rects)
-        updateForward(yellow)
+        // 釣りモード改の黄色の枠（④ 釣り場）は赤枠と同じようにタップする。
+        // それ以外の黄色の枠（釣りで方位磁石に戻った）は、画面中央を上に押して前に進む
+        val yellowTap = yellow.isNotEmpty() && step.startsWith("釣り改")
+        updateAutoTap(step, if (yellowTap) yellow else rects)
+        updateForward(if (yellowTap) emptyList() else yellow)
     }
 
     // ---------------------------------------------------------------- auto tap
@@ -659,7 +662,7 @@ class GuideService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     }
 
     /** 釣りのアタリの赤枠か（釣りは待ち時間を短くし、1 回だけタップする） */
-    private fun isFishTap() = tapStep?.startsWith("釣り") == true
+    private fun isFishTap() = tapStep?.startsWith("釣り ") == true // 「釣り改…」（釣りモード改の①〜⑤）は含めない
 
     private fun scheduleTap() {
         handler.removeCallbacks(tapRunnable)
